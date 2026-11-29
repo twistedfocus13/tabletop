@@ -8,7 +8,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { dieKit, dieMaterials, simulate, readDie } from './dice.js?v=112';
 import { reachable, lineOfSight, distance, adjacent, cellsOf, BLOCKS_MOVE, STATUSES, DUNGEON_EVENTS, EVENT_INFO, directionFor, lootFor } from './rules.js?v=112';
 
-const VERSION = 118;                              // raised by bump.py on every publish
+const VERSION = 119;                              // raised by bump.py on every publish
 // The page and this code must be the same version. GitHub Pages' cache can hand out an old copy of the page together
 // with the newest code; new windows (like the turn order) are then missing from the page and never show (Adam 11-04).
 // When they don't match, load a fresh copy of the page once (the extra 'fresh' word makes every cache fetch it anew).
@@ -3635,7 +3635,7 @@ let selectedId = null;
 
 function initView() {
   const host = $('view');
-  renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true });   // stencil: the down-stairs hole (UPD 17)
   renderer.setPixelRatio(Math.min(2, devicePixelRatio));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -3966,13 +3966,53 @@ function kit(type) {
   }
   return tileKit[type];
 }
+// ---------- 11-29 UPD 17 (Twistedfocus: "Make Stairs deeper"): a real stairwell going down into the dark ----------
+// The board's top would hide anything below it, so the opening is cut with the stencil buffer: (1) mark the opening's
+// visible pixels (depth-tested, so a mini or wall in front keeps its pixels), (2) push their depth to the far plane,
+// (3) draw the shaft and its steps only inside the mark, with normal depth so they overlap right from every side.
+// The steps run down towards the south (the side the table is usually seen from), so you look down onto them.
+const WELL = { w: 0.84, d: 0.84, deep: 1.6, steps: 7, drop: 0.1 };
+let wellKit = null;
+function stairwellKit() {
+  if (wellKit) return wellKit;
+  const plane = new THREE.PlaneGeometry(WELL.w, WELL.d).rotateX(-Math.PI / 2);
+  const mark = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, stencilWrite: true, stencilRef: 1,
+    stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp });
+  const keep = { stencilWrite: true, stencilRef: 1, stencilFunc: THREE.EqualStencilFunc, stencilZPass: THREE.KeepStencilOp,
+    stencilFail: THREE.KeepStencilOp, stencilZFail: THREE.KeepStencilOp };
+  const clear = new THREE.ShaderMaterial({ vertexShader: 'void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: 'void main() { gl_FragColor = vec4(0.0); gl_FragDepth = 1.0; }', colorWrite: false, depthFunc: THREE.AlwaysDepth, ...keep });
+  const inside = c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.95, ...keep });
+  const walls = inside('#34302c'); walls.side = THREE.BackSide;
+  const stepMats = [...Array(WELL.steps)].map((_, k) => inside(new THREE.Color('#a39b90').multiplyScalar(Math.pow(0.72, k))));   // darker the deeper
+  const bottom = new THREE.MeshBasicMaterial({ color: '#030303', ...keep });
+  return (wellKit = { plane, mark, clear, walls, stepMats, bottom, box: new THREE.BoxGeometry(1, 1, 1) });
+}
+function stairwell(x, z) {
+  const K = stairwellKit(), g = new THREE.Group();
+  const add = (geo, mat, order, px, py, pz, sx = 1, sy = 1, sz = 1) => {
+    const m = new THREE.Mesh(geo, mat); m.position.set(px, py, pz); m.scale.set(sx, sy, sz); m.renderOrder = order;
+    m.castShadow = false; m.receiveShadow = false; g.add(m); return m;
+  };
+  add(K.plane, K.mark, 50, x, 0.075, z);                                                  // just above the floor square under the stairs (0.06)
+  add(K.plane, K.clear, 51, x, 0.075, z);
+  add(K.box, K.walls, 52, x, -WELL.deep / 2, z, WELL.w, WELL.deep, WELL.d);              // the shaft's stone walls
+  const sd = WELL.d / (WELL.steps + 1), north = z - WELL.d / 2;                            // steps from the north edge, going down southwards
+  for (let k = 0; k < WELL.steps; k++) {
+    const top = -WELL.drop * (k + 1), h = WELL.deep - WELL.drop * (k + 1);
+    add(K.box, K.stepMats[k], 52, x, top - h / 2, north + sd * (k + 0.5), WELL.w - 0.01, h, sd);
+  }
+  add(K.plane, K.bottom, 52, x, -WELL.deep + 0.02, z);                                    // and darkness below the last step
+  g.userData.well = true;
+  return g;
+}
 function tilesChanged() { tilesDirty = true; tilesVersion++; refreshGmFog(); }
 function buildTiles() {
   tilesDirty = false;
   if (!tileGroup) { tileGroup = new THREE.Group(); scene.add(tileGroup); }
   for (const m of tileGroup.children) m.dispose?.();
   tileGroup.clear();
-  const byType = {}, parts = new Map();
+  const byType = {}, parts = new Map(), wells = [];
   const mtx = new THREE.Matrix4();
   for (const [k, t] of Object.entries(state.tiles)) {
     if (isHost && gmView()) { const [i, j] = k.split(',').map(Number); if (!gmSees(boardAt(i + 0.5, j + 0.5))) continue; }
@@ -3985,9 +4025,11 @@ function buildTiles() {
     const [i, j] = k.split(',').map(Number);
     const near = (di, dj) => linked(t, state.tiles[(i + di) + ',' + (j + dj)]);
     const lift = under && t !== 'stairs' ? mtx.makeTranslation(0, TILES[under].h, 0).clone() : null;   // up onto that floor (Adam: traps sank into it)
+    if (t === 'stairs' && !dungeonOn(boardAt(i + 0.5, j + 0.5))?.up) wells.push([i + 0.5, j + 0.5]);
     piecesFor(t, i + 0.5, j + 0.5, { n: near(0, -1), s: near(0, 1), e: near(1, 0), w: near(-1, 0) }, i * 7919 + j * 104729,
       (shape, look, m) => { const key = shape + '|' + look; if (!parts.has(key)) parts.set(key, []); parts.get(key).push(lift ? lift.clone().multiply(m) : m.clone()); });
   }
+  for (const [x, z] of wells) tileGroup.add(stairwell(x, z));
   // random floors (Joseph's playtest ideas): walls of different heights, every block a slightly different shade, and decorations
   const deco = decoLooks(), lookAt = (i, j) => { const b = boardAt(i + 0.5, j + 0.5); return (b && deco[b.id]) || null; };
   const P3 = new THREE.Vector3(), Q0 = new THREE.Quaternion(), S3 = new THREE.Vector3(), tint = new THREE.Color(), wallTops = new Map();
@@ -4263,15 +4305,13 @@ function piecesFor(type, x, z, links, seed, put) {
       put('post', 'paper', place(x, 0.2, z, 0.08, 0.32, 0.08, rand(3) * 6, Math.PI / 2));
       break;
     case 'stairs':                              // a stone slab standing clear of any floor (0.06)
-      put('box', 'stairs', place(x, 0.05, z, 0.96, 0.1, 0.96));
-      if (dungeonOn(boardAt(x, z))?.up) {        // 11-29 going UP: a staircase climbing to the north, with side walls
+      if (dungeonOn(boardAt(x, z))?.up) {
+        put('box', 'stairs', place(x, 0.05, z, 0.96, 0.1, 0.96));        // 11-29 going UP: a staircase climbing to the north, with side walls
         for (let k = 0; k < 4; k++) put('box', 'stairs', place(x, 0.1 + (k + 1) * 0.055, z + 0.3 - k * 0.2, 0.72, (k + 1) * 0.11, 0.2));
         for (const sx of [-0.41, 0.41]) put('box', 'stairs', place(x + sx, 0.36, z - 0.05, 0.1, 0.52, 0.86));
-      } else {                                   // going DOWN: steps sinking north into a dark opening, a low rim round it
-        for (let k = 0; k < 3; k++) put('box', 'stairs', place(x, 0.1 + (3 - k) * 0.012, z + 0.3 - k * 0.2, 0.68, 0.02, 0.2));
-        put('box', 'pit', place(x, 0.104, z - 0.3, 0.68, 0.012, 0.22));
-        for (const sx of [-0.41, 0.41]) put('box', 'stairs', place(x + sx, 0.16, z, 0.1, 0.12, 0.92));
-        put('box', 'stairs', place(x, 0.16, z - 0.43, 0.92, 0.12, 0.1));
+      } else {                                   // going DOWN (11-29 UPD 17 "Make Stairs deeper"): a stone rim round an opening; the stairwell itself is cut into the board below (stairwell(), drawn through a stencil hole)
+        for (const sz of [-0.46, 0.46]) put('box', 'stairs', place(x, 0.08, z + sz, 0.98, 0.16, 0.07));
+        for (const sx of [-0.46, 0.46]) put('box', 'stairs', place(x + sx, 0.08, z, 0.07, 0.16, 0.84));
       }
       break;
     case 'goal':                                // a tall glowing crystal
