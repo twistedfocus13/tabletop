@@ -257,6 +257,11 @@
   #hudPic { width: 52px; height: 52px; border-radius: 8px; border: 3px solid #3d7be0; background: #0b1020; object-fit: cover; flex: none; box-sizing: border-box; }
   #hud .hb { flex: 1; min-width: 0; }
   /* the rest of the team, under your own tile (blue border: party member, green: temporary ally) */
+  /* 11-29 DS Mystery Dungeon top screen: the map of what the team has seen, over the first-person view (players) */
+  #dsMap { display: none; position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 4; pointer-events: none;
+    max-width: min(42vw, 230px); max-height: 30vh; background: rgba(8, 14, 40, 0.35); border-radius: 6px; image-rendering: pixelated; }
+  body.firstPerson #hint { display: none; }
+  @media (max-width: 700px) { #dsMap { left: auto; right: 8px; transform: none; top: 60px; max-width: 44vw; } }
   #teamTiles { position: absolute; left: 10px; top: 10px; z-index: 4; display: none; flex-direction: column; gap: 6px; pointer-events: none; font-family: var(--pix); }
   #teamTiles .tt { display: flex; gap: 6px; align-items: center; padding: 4px 8px 5px 4px; min-width: 170px; max-width: 220px; pointer-events: auto; }
   #teamTiles .tt .pic { width: 38px; height: 38px; border-radius: 6px; border: 3px solid var(--bc); background: #0b1020; object-fit: cover; flex: none; box-sizing: border-box; display: block; }
@@ -810,6 +815,7 @@
   <div id="status"></div>
 <div id="hud"><img id="hudPic" alt=""><div class="hb"><div class="hn"><span id="hudName"></span><small id="hudHp"></small></div><div class="hpb"><i id="hudBar"></i></div><div class="ht" id="hudTurn"></div><div id="hudAct"></div><div id="hudSt"></div></div></div>
 <div id="teamTiles"></div>
+<canvas id="dsMap" aria-label="Dungeon map"></canvas>
 <div id="yourTurn"></div>
 <div id="msgBox"></div>
 <div id="vsBox"></div>
@@ -1207,7 +1213,7 @@
     "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
 } }
 </script>
-<script type="module" src="tabletop.js?v=115"></script>
+<script type="module" src="tabletop.js?v=116"></script>
 <script defer src="campaigns/voice-of-the-forest/library.js?v=2"></script>
 <script defer src="peeko-chat.js?v=1"></script>
 <script defer src="gm-layer-toolbar.js?v=3"></script>

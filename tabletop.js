@@ -8,7 +8,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { dieKit, dieMaterials, simulate, readDie } from './dice.js?v=112';
 import { reachable, lineOfSight, distance, adjacent, cellsOf, BLOCKS_MOVE, STATUSES, DUNGEON_EVENTS, EVENT_INFO, directionFor, lootFor } from './rules.js?v=112';
 
-const VERSION = 115;                              // raised by bump.py on every publish
+const VERSION = 116;                              // raised by bump.py on every publish
 // The page and this code must be the same version. GitHub Pages' cache can hand out an old copy of the page together
 // with the newest code; new windows (like the turn order) are then missing from the page and never show (Adam 11-04).
 // When they don't match, load a fresh copy of the page once (the extra 'fresh' word makes every cache fetch it anew).
@@ -5524,6 +5524,94 @@ function startMiniJump(id) {
   camBusy = performance.now();
 }
 let camBusy = 0, frameDt = 0.016;
+// ---------- 11-29 (Twistedfocus: "Players can only see in first person. They can't see top down. I want there to be a little
+// overlay like we have on the top screen of mystery dungeon on ds with the party's health and the map (as it's filled out)") ----------
+// In a random-floor dungeon a player looks out of their own mini's eyes (the GM keeps the top-down view). Drag to look
+// around; the mini still moves by tapping a square or WASD. The DS-style top screen = the party tiles (#hud, #teamTiles)
+// + a minimap of the squares the team has seen.
+let fpFloor = '';
+// the way (of 4) with the most open floor straight ahead, as a camera yaw (0 = +z, like a mini's facing)
+function openYaw(f) {
+  const i0 = Math.floor(f.x), j0 = Math.floor(f.z); let best = 0, bestN = -1;
+  for (const [di, dj, yaw] of [[0, 1, 0], [1, 0, Math.PI / 2], [0, -1, Math.PI], [-1, 0, -Math.PI / 2]]) {
+    let n = 0;
+    for (let k = 1; k < 30; k++) { const t = state.tiles[(i0 + di * k) + ',' + (j0 + dj * k)]; if (!t || t === 'pit' || TILES[t]?.group === 'Walls') break; n++; }
+    if (n > bestN) { bestN = n; best = yaw; }
+  }
+  return best;
+}
+let fpWas = false, fpYaw = 0, fpPitch = -0.12, fpDrag = null, mapAt = 0, mapKey = '';
+const _fpF = new THREE.Vector3(), _fpE = new THREE.Vector3();
+function fpMini() {
+  if (isHost || !state.dungeon || !camera) return null;
+  const me = myMini(), b = me && boardAt(me.x, me.z);
+  return b && b.id === state.dungeon.board && figMeshes.get(me.id) ? me : null;
+}
+function fpCamera(f) {
+  const g = figMeshes.get(f.id), u = g.userData;
+  const fk = state.dungeon.board + '|' + state.dungeon.floor;
+  if (fk !== fpFloor) { fpFloor = fk; fpYaw = openYaw(f) - (u.rotNow ?? -((f.rot || 0) * Math.PI / 180)); fpPitch = -0.12; }   // a new floor: look down the longest open way
+  if (!fpWas) { fpWas = true; controls.enabled = false; document.body.classList.add('firstPerson'); camera.fov = 70; camera.updateProjectionMatrix(); }
+  g.visible = false;                                          // your own mini would fill the screen
+  const yaw = (u.rotNow ?? -((f.rot || 0) * Math.PI / 180)) + fpYaw;
+  _fpE.set(g.position.x, g.position.y + 0.62, g.position.z);
+  _fpF.set(Math.sin(yaw) * Math.cos(fpPitch), Math.sin(fpPitch), Math.cos(yaw) * Math.cos(fpPitch));
+  camera.position.copy(_fpE).addScaledVector(_fpF, -0.18);
+  camera.lookAt(_fpE.addScaledVector(_fpF, 4));
+}
+function fpLeave() {
+  fpWas = false; fpFloor = ''; controls.enabled = true; document.body.classList.remove('firstPerson');
+  camera.fov = 45; camera.updateProjectionMatrix();
+  for (const g of figMeshes.values()) { const f = state.figures[g.userData.id]; if (f) upsertFig(f, true); }
+  const me = myMini(); if (me) { controls.target.set(me.x, 0, me.z); camera.position.set(me.x, 12, me.z + 10); }
+}
+function fpPointer() {
+  const el = renderer.domElement;
+  el.addEventListener('pointerdown', e => { if (fpWas && (e.button === 0 || e.button === 2)) fpDrag = { x: e.clientX, y: e.clientY, yaw: fpYaw, pitch: fpPitch }; });
+  addEventListener('pointermove', e => {
+    if (!fpDrag || !fpWas) return;
+    fpYaw = fpDrag.yaw - (e.clientX - fpDrag.x) * 0.006;
+    fpPitch = Math.max(-0.7, Math.min(0.35, fpDrag.pitch - (e.clientY - fpDrag.y) * 0.004));
+  });
+  addEventListener('pointerup', () => { fpDrag = null; });
+  el.addEventListener('dblclick', () => { if (fpWas) { fpYaw = 0; fpPitch = -0.12; } });   // look straight ahead again
+}
+// the minimap: squares the team has seen (unseen ones reach players as darkness), stairs, items, the team and enemies in sight
+function drawDungeonMap(fpm) {
+  const cv = $('dsMap'), D = state.dungeon, b = D && state.boards.find(x => x.id === D.board);
+  const on = !!(cv && b && !isHost && myMini() && boardAt(myMini().x, myMini().z)?.id === b.id);
+  if (cv) cv.style.display = on ? 'block' : 'none';
+  if (!on) return;
+  const figs = Object.values(state.figures).filter(f => boardAt(f.x, f.z)?.id === b.id && !f.parent);
+  const key = tilesVersion + '|' + figs.map(f => `${f.id}${Math.floor(f.x)},${Math.floor(f.z)}${fainted(f) ? 'x' : ''}`).join(';');
+  if (key === mapKey) return;
+  mapKey = key;
+  const S = Math.max(3, Math.min(7, Math.floor(200 / Math.max(b.cols, b.rows))));
+  cv.width = b.cols * S + 4; cv.height = b.rows * S + 4;
+  const g = cv.getContext('2d');
+  g.clearRect(0, 0, cv.width, cv.height);
+  const X = i => 2 + (i - b.x) * S, Y = j => 2 + (j - b.z) * S;
+  const seen = (i, j) => { const t = state.tiles[i + ',' + j]; return t && t !== 'pit' && TILES[t]?.group !== 'Walls'; };
+  for (let i = b.x; i < b.x + b.cols; i++) for (let j = b.z; j < b.z + b.rows; j++) {
+    const t = state.tiles[i + ',' + j];
+    if (!seen(i, j)) continue;
+    g.fillStyle = 'rgba(70,140,255,0.55)'; g.fillRect(X(i), Y(j), S, S);           // DS blue for floor you've seen
+    g.fillStyle = 'rgba(190,225,255,0.95)';                                          // a light edge where it meets a wall or darkness
+    if (!seen(i, j - 1)) g.fillRect(X(i), Y(j), S, 1);
+    if (!seen(i, j + 1)) g.fillRect(X(i), Y(j) + S - 1, S, 1);
+    if (!seen(i - 1, j)) g.fillRect(X(i), Y(j), 1, S);
+    if (!seen(i + 1, j)) g.fillRect(X(i) + S - 1, Y(j), 1, S);
+    if (t === 'stairs') { g.fillStyle = '#ffffff'; g.fillRect(X(i) + 1, Y(j) + 1, S - 2, S - 2); g.fillStyle = '#2a6bd8'; g.fillRect(X(i) + 2, Y(j) + 2, S - 4, S - 4); }
+    else if (t === 'chest' || t === 'item') { g.fillStyle = '#7fe6ff'; g.beginPath(); g.arc(X(i) + S / 2, Y(j) + S / 2, S / 3, 0, 7); g.fill(); }
+  }
+  const me = myMini();
+  for (const f of figs) {
+    const ally = !!f.owner || sideOf(f) === 'player';
+    g.fillStyle = f.id === me?.id ? '#ffe04a' : ally ? '#9cff6a' : '#ff4d4d';
+    g.beginPath(); g.arc(X(Math.floor(f.x)) + S / 2, Y(Math.floor(f.z)) + S / 2, f.id === me?.id ? S * 0.55 : S * 0.42, 0, 7); g.fill();
+    if (f.id === me?.id) { g.strokeStyle = '#7a5a00'; g.lineWidth = 1; g.stroke(); }
+  }
+}
 function tick(now) {
   const busy = now - camBusy < 500 || !!dragging;   // the camera turning or a mini being dragged: every refresh, so it glides
   const fps = busy ? 1000 : document.hasFocus() ? 60 : rolls.length || fxList.length ? 30 : 12;
@@ -5607,9 +5695,11 @@ function tick(now) {
   }
   updateAreas();
   if (areaRings.length) { const k = 0.55 + Math.sin(performance.now() / 180) * 0.35; for (const m of areaRings) m.material.opacity = k; }
-  controls.update();
+  const fpm = fpMini();
+  if (fpm) fpCamera(fpm); else { if (fpWas) fpLeave(); controls.update(); }
+  if (now - mapAt > 250) { mapAt = now; drawDungeonMap(fpm); }
   // keep the near plane in step with the zoom, so thin layers (grid, terrain) don't flicker through each other from far away
-  const near = Math.max(0.05, camera.position.distanceTo(controls.target) * 0.03);
+  const near = fpm ? 0.04 : Math.max(0.05, camera.position.distanceTo(controls.target) * 0.03);
   if (Math.abs(near - camera.near) > near * 0.05) { camera.near = near; camera.updateProjectionMatrix(); }
   renderer.render(scene, camera);
 }
@@ -6455,7 +6545,7 @@ function enterGame() {
   if (typeof placeLog === 'function') placeLog();
   $('roomCode').textContent = roomCode;
   $('whoAmI').textContent = isHost ? `You are the GM (${myName}). You can move everything.` : `You are ${myName}. You can move your own mini (white ring).`;
-  if (!renderer) { initView(); wirePanel(); }
+  if (!renderer) { initView(); wirePanel(); fpPointer(); }
   rebuildAll();
   if (isHost) {
     const active = document.querySelector('#gmLayerToolbar [data-layer-mode].active');
