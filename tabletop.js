@@ -8,7 +8,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { dieKit, dieMaterials, simulate, readDie } from './dice.js?v=112';
 import { reachable, lineOfSight, distance, adjacent, cellsOf, BLOCKS_MOVE, STATUSES, DUNGEON_EVENTS, EVENT_INFO, directionFor, lootFor } from './rules.js?v=112';
 
-const VERSION = 123;                              // raised by bump.py on every publish
+const VERSION = 124;                              // raised by bump.py on every publish
 // The page and this code must be the same version. GitHub Pages' cache can hand out an old copy of the page together
 // with the newest code; new windows (like the turn order) are then missing from the page and never show (Adam 11-04).
 // When they don't match, load a fresh copy of the page once (the extra 'fresh' word makes every cache fetch it anew).
@@ -5155,6 +5155,93 @@ function playPing(msg) {
 }
 
 // ---------- floor name: a big banner on a new floor (like the games), then a small tag in the corner ----------
+// ---------- 11-29 UPD 22 (Twistedfocus: "I want to make this tab usable during the campaign (as GM). I want to be able to
+// pull and pick enemies or allies or npcs quickly, choose a spot for a random event and to go back up or down on a floor") ----------
+// The Players tab (side panel) gets a GM panel on top: pick a Pokemon + Enemy / Ally / NPC and tap the board to drop it,
+// 'Random event here' then tap a square, and floor buttons that follow the dungeon's B/F direction. Players see only the list.
+let quickArm = null, quickSide = 'enemy';
+const QUICK_SIDES = [['enemy', 'Enemy', '#e0503c'], ['player', 'Ally', '#46c46a'], ['npc', 'NPC', '#4aa3e0']];
+const quickRecent = () => { try { return JSON.parse(localStorage.getItem('tabletop.quickRecent') || '[]'); } catch { return []; } };
+function armQuick(a) {
+  quickArm = a;
+  if (a && innerWidth <= 700) $('side')?.classList.remove('open');   // phones: the panel covers the board, so it steps aside for the tap
+  status(a ? (a.kind === 'event' ? 'Tap a square for the random event (Esc to cancel)' : `Tap the board to place ${a.name} (${QUICK_SIDES.find(x => x[0] === a.side)[1]}) · Esc to cancel`) : '');
+  gmQuickKey = ''; renderGmQuick();
+}
+addEventListener('keydown', e => { if (e.key === 'Escape' && quickArm) armQuick(null); });
+function quickPlaceAt(e) {
+  const p = floorAt(e), a = quickArm, b = p && boardAt(p.x, p.z);
+  if (!p || !b) { status('Tap a square on the board'); return; }
+  const i = Math.floor(p.x), j = Math.floor(p.z), k = i + ',' + j;
+  if (a.kind === 'event') {
+    const t = state.tiles[k];
+    if (t && TILES[t]?.group === 'Walls') { status('That square is a wall: pick a floor square'); return; }
+    act({ t: 'tiles', set: { [k]: 'event' } });
+    addLog({ kind: 'sys', text: 'The GM placed a random event (?).', to: state.gm });
+    armQuick(null); return;
+  }
+  const id = handle({ t: 'add', name: a.name, side: a.side, x: i + 0.5, z: j + 0.5 }, clientId);
+  if (id) {
+    loadIndex().then(({ species }) => {                  // a name that matches a Pokemon on the site gets its stats and model
+      const sp = species.find(x => x.name.toLowerCase() === a.name.toLowerCase());
+      if (!sp || !state.figures[id]) return;
+      handle({ t: 'species', id, name: sp.name, attr: sp.attr, hp: sp.hp, types: sp.types, moves: sp.moves }, state.gm);
+      const bi = builtinKey(sp.name); if (bi) useBuiltin(bi, id);
+    }).catch(() => {});
+    const r = [{ name: a.name, side: a.side }, ...quickRecent().filter(x => !(x.name === a.name && x.side === a.side))].slice(0, 10);
+    try { localStorage.setItem('tabletop.quickRecent', JSON.stringify(r)); } catch {}
+  }
+  if (!a.keep) armQuick(null); else { gmQuickKey = ''; renderGmQuick(); }   // 'keep placing' drops several of the same
+}
+function quickFloor(dn) {
+  const D = state.dungeon;
+  if (!D) { alert('Make a dungeon floor first (Floors tab).'); return; }
+  const n = D.floor + dn;
+  if (n < 1) { alert(`${floorLabel(D)} is already the first floor.`); return; }
+  if (!confirm(`Go to ${D.name} ${floorLabel(D, n)}? A fresh floor is made on the dungeon's board (the players come along).`)) return;
+  act({ t: 'floorGen', board: D.board, opts: { name: D.name, floor: n, look: D.look, size: D.size, enemies: D.enemies, foes: D.foes, items: D.items,
+    events: D.events, traps: D.traps, desc: D.desc, up: D.up } });
+}
+let gmQuickKey = '';
+const qEsc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+function renderGmQuick() {
+  const pane = document.getElementById('r20Players');
+  if (!pane || !isHost) return;
+  let box = document.getElementById('gmQuick');
+  if (!box) { box = document.createElement('div'); box.id = 'gmQuick'; pane.insertBefore(box, pane.firstChild); gmQuickKey = ''; }
+  const D = state.dungeon, wild = D ? String(D.foes || '').split(',').map(x => x.trim()).filter(Boolean) : [], recent = quickRecent();
+  const key = JSON.stringify([D && [D.name, D.floor, D.up, D.foes], quickSide, quickArm, recent]);
+  if (key === gmQuickKey) return;
+  if (box.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;   // don't redraw under her typing
+  gmQuickKey = key;
+  const chip = (n, side) => `<button class="gq-chip${quickArm && quickArm.name === n && quickArm.side === side ? ' on' : ''}" data-q="${qEsc(n)}" data-side="${side}" style="--c:${QUICK_SIDES.find(x => x[0] === side)[2]}">${qEsc(n)}</button>`;
+  const nextIcon = D ? (D.up ? '⬆' : '⬇') : '', backIcon = D ? (D.up ? '⬇' : '⬆') : '';
+  box.innerHTML = `<h3>GM quick panel</h3>
+    <div class="gq-sides">${QUICK_SIDES.map(([v, l, c]) => `<button data-qside="${v}" class="${quickSide === v ? 'on' : ''}" style="--c:${c}">${l}</button>`).join('')}</div>
+    <div class="row gq-find"><input id="gqName" list="gqNames" placeholder="Any Pokémon name…" autocomplete="off"><button id="gqGo" class="fit">Place</button></div>
+    <datalist id="gqNames"></datalist>
+    <label class="gq-keep"><input type="checkbox" id="gqKeep" ${quickArm?.keep ? 'checked' : ''}> Keep placing (several of the same)</label>
+    ${wild.length ? `<div class="gq-h">Wild on this floor</div><div class="gq-chips">${wild.map(n => chip(n, quickSide)).join('')}</div>` : ''}
+    ${recent.length ? `<div class="gq-h">Recent</div><div class="gq-chips">${recent.map(r => chip(r.name, r.side)).join('')}</div>` : ''}
+    <div class="gq-h">Events &amp; floors</div>
+    <div class="gq-grid">
+      <button id="gqEvent" class="${quickArm?.kind === 'event' ? 'on' : ''}">❓ Random event here</button>
+      <button id="gqNext" ${D ? '' : 'disabled'}>${nextIcon} Next floor${D ? ` (${floorLabel(D, D.floor + 1)})` : ''}</button>
+      <button id="gqBack" ${D && D.floor > 1 ? '' : 'disabled'}>${backIcon} Back ${D?.up ? 'down' : 'up'}${D && D.floor > 1 ? ` (${floorLabel(D, D.floor - 1)})` : ''}</button>
+      ${quickArm ? '<button id="gqCancel">✕ Cancel placing</button>' : ''}
+    </div>`;
+  box.querySelectorAll('[data-qside]').forEach(b => b.onclick = () => { quickSide = b.dataset.qside; if (quickArm && quickArm.kind !== 'event') quickArm.side = quickSide; gmQuickKey = ''; renderGmQuick(); });
+  box.querySelectorAll('[data-q]').forEach(b => b.onclick = () => armQuick({ name: b.dataset.q, side: b.dataset.side, keep: $('gqKeep').checked }));
+  const go = () => { const n = clean($('gqName').value, 40); if (n) { $('gqName').blur(); armQuick({ name: n, side: quickSide, keep: $('gqKeep').checked }); } };
+  $('gqGo').onclick = go; $('gqName').onkeydown = e => { if (e.key === 'Enter') go(); };
+  $('gqName').onfocus = () => loadIndex().then(({ species }) => { const dl = $('gqNames'); if (dl && !dl.children.length) dl.innerHTML = species.map(x => `<option value="${qEsc(x.name)}">`).join(''); }).catch(() => {});
+  $('gqKeep').onchange = () => { if (quickArm) quickArm.keep = $('gqKeep').checked; };
+  $('gqEvent').onclick = () => armQuick(quickArm?.kind === 'event' ? null : { kind: 'event' });
+  $('gqNext').onclick = () => quickFloor(1);
+  $('gqBack').onclick = () => quickFloor(-1);
+  if ($('gqCancel')) $('gqCancel').onclick = () => armQuick(null);
+}
+setInterval(() => { if (isHost && renderer) renderGmQuick(); }, 1000);
 function renderFloor(fresh) {
   const D = state.dungeon, tag = $('floorTag');
   if (!tag) return;
@@ -5899,6 +5986,7 @@ function onDown(e) {
     return;                                     // the camera still turns if you drag
   }
   if (e.button !== 0 || e.target !== renderer.domElement) return;
+  if (quickArm && isHost && gmView()) { e.stopPropagation(); quickPlaceAt(e); return; }   // UPD 22: the GM panel's tap-to-place
   if (isHost && gmView() && gmTool === 'pan' && !(areaDraft || pingArm || e.altKey || itemFor || attackFor || attachFor)) return;   // UPD 20: ✋ only pans
   if (isHost && gmView() && gmEditMode === 'fog') {
     e.stopPropagation(); gmPainting = true; lastGmPaint = ''; gmPaintAt(e); return;
