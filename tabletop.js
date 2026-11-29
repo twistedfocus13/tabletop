@@ -8,7 +8,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { dieKit, dieMaterials, simulate, readDie } from './dice.js?v=112';
 import { reachable, lineOfSight, distance, adjacent, cellsOf, BLOCKS_MOVE, STATUSES, DUNGEON_EVENTS, EVENT_INFO, directionFor, lootFor } from './rules.js?v=112';
 
-const VERSION = 114;                              // raised by bump.py on every publish
+const VERSION = 115;                              // raised by bump.py on every publish
 // The page and this code must be the same version. GitHub Pages' cache can hand out an old copy of the page together
 // with the newest code; new windows (like the turn order) are then missing from the page and never show (Adam 11-04).
 // When they don't match, load a fresh copy of the page once (the extra 'fresh' word makes every cache fetch it anew).
@@ -1328,13 +1328,13 @@ function handle(msg, from) {
       const b = gm && state.boards.find(x => x.id === msg.board);
       if (!b) return;
       const o = msg.opts || {}, num = (v, lo, hi, d) => Math.max(lo, Math.min(hi, Math.round(+v) || (v === 0 || v === '0' ? 0 : d)));
-      const D = { board: b.id, name: clean(o.name, 30) || 'Mystery Dungeon', floor: num(o.floor, 1, 99, 1), look: FLOOR_LOOKS[o.look] ? o.look : 'cave',
+      const D = { board: b.id, name: clean(o.name, 30) || 'Mystery Dungeon', floor: num(o.floor, 1, 99, 1), look: habitatLook(o.habitat) || (FLOOR_LOOKS[o.look] ? o.look : 'cave'),
         size: FLOOR_SIZES[o.size] ? o.size : '', enemies: num(o.enemies, 0, 12, 3), foes: clean(o.foes, 200), items: num(o.items, 0, 8, 2),
         events: num(o.events, 0, 8, 2), traps: num(o.traps, 0, 10, 2) };
       // 11-22 (Twistedfocus): a dungeon description, typed here or sent from the site's Dungeon panel; a next floor keeps it
       D.desc = String(o.desc ?? '').replace(/[\u0000-\u0008\u000b-\u001f]/g, '').trim().slice(0, 600) ||
         (state.dungeon?.name === D.name ? state.dungeon.desc || '' : '');
-      if (layerOf(b) === (state.live || 1)) { state.dungeon = D; setBackdrop(D.look); } else (state.prep ||= {})[layerOf(b)] = D;
+      if (layerOf(b) === (state.live || 1)) { state.dungeon = D; setBackdrop(FLOOR_LOOKS[D.look].bg || D.look); } else (state.prep ||= {})[layerOf(b)] = D;
       makeFloor(b, D);
       break;
     }
@@ -1586,11 +1586,14 @@ function siteRequest(r) {
   siteReqBusy = true;
   setTimeout(() => {                             // after the page has drawn (a confirm right away can freeze the first frame)
     try {
-      const ok = b && confirm(`The site's Dungeon panel asks for a floor: ${name} B${floor}F` + (r.desc ? `\n\n${String(r.desc).slice(0, 300)}` : '') +
+      const ok = b && confirm(`The site's Dungeon panel asks for a floor: ${name} B${floor}F` + (r.habitat ? ` (${clean(r.habitat, 40)})` : '') + (r.desc ? `\n\n${String(r.desc).slice(0, 300)}` : '') +
         `\n\nMake it now on board "${b.name || b.id}"? Its terrain and every mini on it except the players' are replaced.`);
       if (!ok) { addLog({ kind: 'sys', text: `Site asked for ${name} B${floor}F (not made).` }); return; }
       $('floorName').value = name; $('floorNum').value = floor;
       if (r.desc != null) $('floorDesc').value = String(r.desc).slice(0, 600);
+      // 11-29: the site's habitat + its wild Pokémon (picked at random on the site from The World of Pokémon's list)
+      if (r.habitat != null) $('floorHabitat').value = habitatLook(r.habitat);
+      if (r.wild) $('floorFoeNames').value = String(r.wild).slice(0, 200);
       act({ t: 'floorGen', board: b.id, opts: floorOptsNow() });
       if (r.event) addLog({ kind: 'sys', text: `Site event: ${clean(r.event, 60)}` });
     } finally { siteReqBusy = false; }
@@ -2458,6 +2461,56 @@ const FLOOR_LOOKS = {
   volcano: { name: 'Volcano', floor: 'cobble', wall: 'wall', props: ['rock'], pools: 'lava' },
   beach: { name: 'Beach cave', floor: 'sand', wall: 'wall', props: ['rock'], pools: 'water' },
 };
+// 11-29 (Twistedfocus: "a drop down of the habitats when I create a dungeon ... This should affect the walls (color and moss)
+// and ground and extra things"): the 25 habitats of The World of Pokémon (theworldofpokemon.com/HabitatPage.html, the same
+// list her site uses for wild Pokémon). Each is a floor look: [name, ground tile, ground tint, wall tile, wall colour, moss 0-1,
+// floor bits, how many bits, torches, pools, backdrop]
+const HABITATS = [
+  ['Temperate & Deciduous Forests', 'grass', '#5f8f3e', 'hedge', '#3d6b2c', 0, 'flower', 0.12, 0, '', 'forest'],
+  ['Tropical Jungles', 'grass', '#4a8a32', 'hedge', '#2c6a26', 0, 'flower', 0.17, 0, 'water', 'forest'],
+  ['Woodlands', 'dirt', '#6e5434', 'wall', '#6b5a44', 0.45, 'flower', 0.07, 0.03, '', 'forest'],
+  ['Fields & Meadows', 'grass', '#78a548', 'hedge', '#5a8a3a', 0, 'flower', 0.2, 0, '', 'sky'],
+  ['Grasslands & Plains', 'grass', '#8f9c4c', 'hedge', '#76873a', 0, 'flower', 0.06, 0, '', 'sky'],
+  ['Cities', 'stone', '#9a9690', 'wall', '#8a8580', 0.05, 'rubble', 0.05, 0.12, '', 'ruins'],
+  ['Electromagnetic Areas', 'cobble', '#6c7078', 'wall', '#5a6270', 0, 'crystal', 0.06, 0.06, '', 'dungeon'],
+  ['Volcanoes', 'cobble', '#4e3a32', 'wall', '#4a3530', 0, 'ember', 0.1, 0.05, 'lava', 'volcano'],
+  ['Caves', 'dirt', '#7a5a3a', 'wall', '#6d6a66', 0.2, 'rock', 0.07, 0.07, '', 'cave'],
+  ['Mountains', 'stone', '#8a857c', 'wall', '#7d7870', 0.15, 'rock', 0.09, 0.04, '', 'sky'],
+  ['Deserts', 'sand', '#d8c38a', 'wall', '#b8955a', 0, 'rock', 0.04, 0.03, '', 'beach'],
+  ['Badlands & Wastelands', 'dirt', '#8a6440', 'wall', '#8a5a3a', 0, 'rubble', 0.07, 0.03, '', 'volcano'],
+  ['Ponds', 'grass', '#5c8a40', 'wall', '#5a6a4a', 0.5, 'flower', 0.08, 0, 'water', 'forest'],
+  ['Lakes', 'sand', '#b8aa80', 'wall', '#6a7068', 0.35, 'shell', 0.04, 0.03, 'water', 'sky'],
+  ['Streams & Rivers', 'stone', '#7e8682', 'wall', '#626a66', 0.4, 'rock', 0.06, 0.02, 'water', 'forest'],
+  ['Lakesides & Riversides', 'grass', '#6a9448', 'wall', '#6a705e', 0.35, 'flower', 0.08, 0.02, 'water', 'sky'],
+  ['Beaches', 'sand', '#e0cc92', 'wall', '#a8916a', 0, 'shell', 0.08, 0.04, 'water', 'beach'],
+  ['Open Ocean', 'sand', '#b8b08a', 'wall', '#4a6a80', 0.2, 'shell', 0.05, 0, 'water', 'sea'],
+  ['Tropical Seas & Reefs', 'sand', '#e6d29a', 'wall', '#c27a7a', 0.1, 'shell', 0.1, 0, 'water', 'sea'],
+  ['Polar Seas', 'snow', '#e8eef2', 'wall', '#8aa6b8', 0, 'crystal', 0.05, 0, 'water', 'ice'],
+  ['Ocean Abysses', 'stone', '#3a4560', 'wall', '#2a3550', 0.15, 'crystal', 0.05, 0, 'water', 'sea'],
+  ['Swamps & Marshes', 'swamp', '#4b5a35', 'wall', '#4a4a35', 0.6, 'flower', 0.05, 0.03, 'water', 'night'],
+  ['Glaciers & Icy Caves', 'ice', '#a9d8ea', 'wall', '#9fc4d8', 0, 'crystal', 0.08, 0, '', 'ice'],
+  ['Tundras & Boreal Forests', 'snow', '#dfe6ea', 'hedge', '#2f4f3a', 0, 'rock', 0.05, 0, '', 'ice'],
+  ['Ruins & Cemeteries', 'stone', '#7e7a82', 'wall', '#6a6670', 0.3, 'rubble', 0.1, 0.1, '', 'ruins'],
+];
+let siteHabitats = null;                          // [name, icon, [species]] from the site's js/habitats.js
+async function rollWild(say) {
+  const k = $('floorHabitat').value; if (!k) { if (say) status('Pick a habitat first'); return; }
+  try {
+    siteHabitats ||= (await import(SITE_BASE + 'js/habitats.js')).HABITATS;
+    const list = (siteHabitats.find(h => habKey(h[0]) === k) || [])[2] || [];
+    const out = [], pool = [...list];
+    while (pool.length && out.join(', ').length < 170) out.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+    if (out.length) $('floorFoeNames').value = out.join(', ').slice(0, 200);
+  } catch { if (say) status("Couldn't load the habitat list from the site right now"); }
+}
+const habKey = name => 'h-' + String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+const MOSS = new THREE.Color('#4f7a2e');
+for (const [name, floor, ground, wall, wallColor, moss, bits, rate, torch, pools, bg] of HABITATS) {
+  FLOOR_LOOKS[habKey(name)] = { name, floor, wall, props: [wall === 'hedge' ? 'tree' : 'rock'], pools: pools || undefined, habitat: true,
+    ground: new THREE.Color(ground), wallColor: new THREE.Color(wallColor), moss, bg };
+}
+// a habitat name (from the site) or key -> its look key; '' if unknown
+const habitatLook = h => { const k = String(h || '').startsWith('h-') ? String(h) : habKey(h || ''); return FLOOR_LOOKS[k]?.habitat ? k : ''; };
 const FLOOR_SIZES = { small: [20, 14], medium: [28, 20], large: [36, 26], huge: [48, 32] };
 const rint = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
 const pick = a => a[Math.floor(Math.random() * a.length)];
@@ -3940,7 +3993,7 @@ function buildTiles() {
       let hh = h;
       if (L && type === 'wall') { hh = h * (0.75 + 0.85 * wallNoise(i, j)) + (hash2(i, j, 3) - 0.5) * 0.1; wallTops.set(k, hh); }
       im.setMatrixAt(n, hh === h ? mtx.makeTranslation(i + 0.5, h / 2 + 0.001, j + 0.5) : mtx.compose(P3.set(i + 0.5, hh / 2 + 0.001, j + 0.5), Q0, S3.set(1, hh / h, 1)));
-      if (shade) im.setColorAt(n, tint.setScalar(L ? blockShade(i, j) : 1));
+      if (shade) im.setColorAt(n, habTint(tint, type, L, i, j));
     });
     im.castShadow = h > 0.2; im.receiveShadow = true;
     tileGroup.add(im);
@@ -3970,6 +4023,7 @@ const DECOR = {
   volcano: { torch: 0.05, bits: 'ember', rate: 0.08 }, beach: { torch: 0.05, bits: 'shell', rate: 0.07 },
   forest: { torch: 0, bits: 'flower', rate: 0.12 }, ice: { torch: 0, bits: 'crystal', rate: 0.07 },
 };
+for (const [name, , , , , , bits, rate, torch] of HABITATS) DECOR[habKey(name)] = { torch, bits, rate };
 // the same square always gets the same number, on every screen
 function hash2(i, j, s = 0) {
   let h = Math.imul(i | 0, 374761393) ^ Math.imul(j | 0, 668265263) ^ Math.imul(s | 0, 1274126177);
@@ -3983,6 +4037,20 @@ function wallNoise(i, j) {
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 }
 const blockShade = (i, j) => { const v = hash2(i, j, 5); return v < 0.06 ? 0.74 : 0.88 + v * 0.18; };
+// a block's colour on a random floor: its shade, and on a habitat floor the habitat's wall colour (+ moss) or ground tint.
+// Instance colours multiply the tile's own colour, so the habitat colour is divided by it.
+const habMul = new THREE.Color(), habBase = {};
+function habTint(out, type, L, i, j) {
+  out.setScalar(L ? blockShade(i, j) : 1);
+  const H = L && FLOOR_LOOKS[L]?.habitat ? FLOOR_LOOKS[L] : null;
+  if (!H) return out;
+  const want = TILES[type]?.group === 'Walls' ? H.wallColor : type === H.floor ? H.ground : null;
+  if (!want) return out;
+  habMul.copy(want);
+  if (want === H.wallColor && H.moss && hash2(i, j, 9) < H.moss) habMul.lerp(MOSS, 0.35 + hash2(i, j, 10) * 0.35);   // mossy blocks
+  const base = habBase[type] ||= new THREE.Color(TILES[type].color);
+  return out.setRGB(habMul.r / Math.max(base.r, 0.02) * out.r, habMul.g / Math.max(base.g, 0.02) * out.g, habMul.b / Math.max(base.b, 0.02) * out.b);
+}
 // board id -> the look of the random floor on it (floors made before this: the dungeon's look)
 function decoLooks() {
   const out = {};
@@ -4041,6 +4109,15 @@ function buildDecor(byType, lookAt, wallTops) {
     glow.position.copy(top); glow.scale.setScalar(0.7);
     glow.userData.flicker = { base: 0.7, ph: hash2(i, j, 13) * 6.28 };
     tileGroup.add(glow);
+  }
+  for (const [k, hh] of wallTops) {             // 11-29 habitats: moss tufts on top of the mossy blocks
+    const [i, j] = k.split(',').map(Number), H = FLOOR_LOOKS[lookAt(i, j)];
+    if (!H?.moss || hash2(i, j, 9) >= H.moss) continue;
+    for (let q = 0; q < 2; q++) {
+      const sc = 1.6 + hash2(i, j, 80 + q) * 1.4;
+      add('rock', 'plain', M.compose(P.set(i + 0.25 + hash2(i, j, 82 + q) * 0.5, hh + 0.01, j + 0.25 + hash2(i, j, 84 + q) * 0.5), Q0, S.set(sc, 0.35, sc)),
+        ['#4f7a2e', '#5f8f3a', '#3f6a26'][Math.floor(hash2(i, j, 86 + q) * 3)]);
+    }
   }
   for (const [k, type] of Object.entries(floorKey)) {   // small things on plain floor squares
     const [i, j] = k.split(',').map(Number), L = lookAt(i, j), D = DECOR[L];
@@ -6671,10 +6748,14 @@ function wirePanel() {
   });
   $('areaPlace').onclick = startAreaDraft;
   const floorOpts = floorOptsNow = () => ({ name: $('floorName').value, floor: $('floorNum').value, look: $('floorLook').value, size: $('floorSize').value,
-    enemies: $('floorFoes').value, foes: $('floorFoeNames').value, items: $('floorItems').value, events: $('floorEvents').value, traps: $('floorTraps').value,
+    enemies: $('floorFoes').value, foes: $('floorFoeNames').value, items: $('floorItems').value, events: $('floorEvents').value, traps: $('floorTraps').value, habitat: $('floorHabitat').value,
     desc: $('floorDesc').value });
   $('bgPick').onchange = () => act({ t: 'bg', bg: $('bgPick').value });
-  $('floorLook').addEventListener('change', () => act({ t: 'bg', bg: $('floorLook').value }));   // a new floor look brings its background (Adam)
+  $('floorLook').addEventListener('change', () => act({ t: 'bg', bg: $('floorLook').value }));
+  // 11-29 habitats: the picker, and wild Pokémon rolled from the site's habitat lists (The World of Pokémon)
+  for (const [name] of HABITATS) { const o = document.createElement('option'); o.value = habKey(name); o.textContent = name; $('floorHabitat').appendChild(o); }
+  $('floorHabitat').addEventListener('change', () => { const H = FLOOR_LOOKS[$('floorHabitat').value]; if (H) { act({ t: 'bg', bg: H.bg }); rollWild(); } });
+  $('floorWildRoll').onclick = () => rollWild(true);   // a new floor look brings its background (Adam)
   $('floorMake').onclick = () => {
     const b = curBoard();
     if (!b || !confirm(`Make a random floor on board "${b.name || b.id}"? Its terrain and every mini on it except the players' are replaced.`)) return;
