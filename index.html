@@ -228,7 +228,7 @@
   #gmTabs button.on { background: var(--orange); color: #fffaf0; border-color: #b85f12; }
   #log { background: #24170b; }
   /* the PMD window: navy, a light inner frame, a dark outer edge */
-  .pmd, #actBar, #floorTag, #status, #hud, #turnBox, #msgBox, #actPanel, #bagPanel, #atkPanel, .prompt {
+  .pmd, #actBar, #floorTag, #dsMap, #status, #hud, #turnBox, #msgBox, #actPanel, #bagPanel, #atkPanel, .prompt {
     background: linear-gradient(180deg, var(--navy2), var(--navy)) !important; color: #fff;
     border: 2px solid #dfe6ff; border-radius: 10px; box-shadow: 0 0 0 2px #0b1020, inset 0 0 0 2px #3b4a8a, 0 6px 16px #000a;
   }
@@ -258,10 +258,10 @@
   #hud .hb { flex: 1; min-width: 0; }
   /* the rest of the team, under your own tile (blue border: party member, green: temporary ally) */
   /* 11-29 DS Mystery Dungeon top screen: the map of what the team has seen, over the first-person view (players) */
-  #dsMap { display: none; position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 4; pointer-events: none;
-    max-width: min(42vw, 230px); max-height: 30vh; background: rgba(8, 14, 40, 0.35); border-radius: 6px; image-rendering: pixelated; }
+  #dsMap { display: none; position: absolute; top: 60px; right: 10px; z-index: 4; pointer-events: none; width: 132px; height: 100px;
+    background: rgba(10, 18, 52, 0.78) !important; image-rendering: pixelated; }
+  body.firstPerson #floorTag { display: none !important; }   /* the floor name is in the player's HUD card instead (UPD 16: the card covered it) */
   body.firstPerson #hint { display: none; }
-  @media (max-width: 700px) { #dsMap { left: auto; right: 8px; transform: none; top: 60px; max-width: 44vw; } }
   #teamTiles { position: absolute; left: 10px; top: 10px; z-index: 4; display: none; flex-direction: column; gap: 6px; pointer-events: none; font-family: var(--pix); }
   #teamTiles .tt { display: flex; gap: 6px; align-items: center; padding: 4px 8px 5px 4px; min-width: 170px; max-width: 220px; pointer-events: auto; }
   #teamTiles .tt .pic { width: 38px; height: 38px; border-radius: 6px; border: 3px solid var(--bc); background: #0b1020; object-fit: cover; flex: none; box-sizing: border-box; display: block; }
@@ -326,6 +326,8 @@
   #tsMin { width: 22px; height: 20px; padding: 0; line-height: 1; font-size: 13px; flex: none; }
   #tsBody { display: flex; align-items: flex-end; justify-content: center; flex-wrap: wrap; gap: 8px; }
   body.turnMin #tsBody { display: none; } body.turnMin #tsHead { margin-bottom: 0; }
+  /* 11-29 UPD 16: first person on a phone: the turn order sits under the HUD card and the map, never on top of them */
+  @media (max-width: 700px) { body.firstPerson #turnStrip { top: 172px; left: 50%; max-width: calc(100% - 20px); } }
   body.sideHidden:is(:not(.gm), .previewing) #turnStrip { left: 50%; max-width: calc(100% - 420px); }
   #turnStrip .tc { display: flex; flex-direction: column; align-items: center; background: #14204ee6; border: 2px solid #5b6fc0; border-radius: 10px; padding: 4px 8px 5px; min-width: 64px; max-width: 110px; color: #cfd8ff; box-shadow: 0 3px 0 #0008; }
   #turnStrip .tc img, #turnStrip .tc b { width: 40px; height: 40px; border-radius: 50%; background: #0006; object-fit: cover; display: block; border: 2px solid var(--sc, #888); box-sizing: border-box; }
@@ -486,6 +488,7 @@
     body.sideHidden:is(:not(.gm), .previewing) #side { display: none !important; }
     body.sideHidden:is(:not(.gm), .previewing) #view, body.sideHidden:is(:not(.gm), .previewing) #prompts { right: 0 !important; }
     body.sideHidden:is(:not(.gm), .previewing) #toggleSide { right: 10px; }
+    body:not(.gm) #dsMap { right: 310px; } body.sideHidden:not(.gm) #dsMap { right: 10px; }
     body.sideHidden:is(:not(.gm), .previewing) #turnBox { right: 192px; }
     body.sideHidden:is(:not(.gm), .previewing) :is(#actPanel, #bagPanel, #actBar, #floorTag, #status, #effPop, #atkPanel, #warpBox, #eventBox, #pauseBar) { left: 50% !important; }
     body.sideHidden:is(:not(.gm), .previewing) #actBar { width: max-content; }
@@ -1215,7 +1218,7 @@
     "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
 } }
 </script>
-<script type="module" src="tabletop.js?v=117"></script>
+<script type="module" src="tabletop.js?v=118"></script>
 <script defer src="campaigns/voice-of-the-forest/library.js?v=2"></script>
 <script defer src="peeko-chat.js?v=1"></script>
 <script defer src="gm-layer-toolbar.js?v=3"></script>

@@ -8,7 +8,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { dieKit, dieMaterials, simulate, readDie } from './dice.js?v=112';
 import { reachable, lineOfSight, distance, adjacent, cellsOf, BLOCKS_MOVE, STATUSES, DUNGEON_EVENTS, EVENT_INFO, directionFor, lootFor } from './rules.js?v=112';
 
-const VERSION = 117;                              // raised by bump.py on every publish
+const VERSION = 118;                              // raised by bump.py on every publish
 // The page and this code must be the same version. GitHub Pages' cache can hand out an old copy of the page together
 // with the newest code; new windows (like the turn order) are then missing from the page and never show (Adam 11-04).
 // When they don't match, load a fresh copy of the page once (the extra 'fresh' word makes every cache fetch it anew).
@@ -5557,7 +5557,8 @@ function openYaw(f) {
   }
   return best;
 }
-let fpWas = false, fpYaw = 0, fpPitch = -0.12, fpDrag = null, mapAt = 0, mapKey = '';
+const FP_EYE = 0.95, FP_PITCH = -0.2;              // 11-29 her UPD 16: 0.62 sat almost on the floor
+let fpWas = false, fpYaw = 0, fpPitch = FP_PITCH, fpDrag = null, mapAt = 0, mapKey = '';
 const _fpF = new THREE.Vector3(), _fpE = new THREE.Vector3();
 function fpMini() {
   if (isHost || !state.dungeon || !camera) return null;
@@ -5567,13 +5568,13 @@ function fpMini() {
 function fpCamera(f) {
   const g = figMeshes.get(f.id), u = g.userData;
   const fk = state.dungeon.board + '|' + state.dungeon.floor;
-  if (fk !== fpFloor) { fpFloor = fk; fpYaw = openYaw(f) - (u.rotNow ?? -((f.rot || 0) * Math.PI / 180)); fpPitch = -0.12; }   // a new floor: look down the longest open way
-  if (!fpWas) { fpWas = true; controls.enabled = false; document.body.classList.add('firstPerson'); camera.fov = 70; camera.updateProjectionMatrix(); }
+  if (fk !== fpFloor) { fpFloor = fk; fpYaw = openYaw(f) - (u.rotNow ?? -((f.rot || 0) * Math.PI / 180)); fpPitch = FP_PITCH; }   // a new floor: look down the longest open way
+  if (!fpWas) { fpWas = true; controls.enabled = false; document.body.classList.add('firstPerson'); camera.fov = 75; camera.updateProjectionMatrix(); }
   g.visible = false;                                          // your own mini would fill the screen
   const yaw = (u.rotNow ?? -((f.rot || 0) * Math.PI / 180)) + fpYaw;
-  _fpE.set(g.position.x, g.position.y + 0.62, g.position.z);
+  _fpE.set(g.position.x, g.position.y + FP_EYE, g.position.z);
   _fpF.set(Math.sin(yaw) * Math.cos(fpPitch), Math.sin(fpPitch), Math.cos(yaw) * Math.cos(fpPitch));
-  camera.position.copy(_fpE).addScaledVector(_fpF, -0.18);
+  camera.position.copy(_fpE).addScaledVector(_fpF, -0.1);
   camera.lookAt(_fpE.addScaledVector(_fpF, 4));
 }
 function fpLeave() {
@@ -5591,42 +5592,49 @@ function fpPointer() {
     fpPitch = Math.max(-0.7, Math.min(0.35, fpDrag.pitch - (e.clientY - fpDrag.y) * 0.004));
   });
   addEventListener('pointerup', () => { fpDrag = null; });
-  el.addEventListener('dblclick', () => { if (fpWas) { fpYaw = 0; fpPitch = -0.12; } });   // look straight ahead again
+  el.addEventListener('dblclick', () => { if (fpWas) { fpYaw = 0; fpPitch = FP_PITCH; } });   // look straight ahead again
 }
 // the minimap: squares the team has seen (unseen ones reach players as darkness), stairs, items, the team and enemies in sight
 function drawDungeonMap(fpm) {
   const cv = $('dsMap'), D = state.dungeon, b = D && state.boards.find(x => x.id === D.board);
-  const on = !!(cv && b && !isHost && myMini() && boardAt(myMini().x, myMini().z)?.id === b.id);
+  const me = myMini(), on = !!(cv && b && !isHost && me && boardAt(me.x, me.z)?.id === b.id);
   if (cv) cv.style.display = on ? 'block' : 'none';
   if (!on) return;
   const figs = Object.values(state.figures).filter(f => boardAt(f.x, f.z)?.id === b.id && !f.parent);
   const key = tilesVersion + '|' + figs.map(f => `${f.id}${Math.floor(f.x)},${Math.floor(f.z)}${fainted(f) ? 'x' : ''}`).join(';');
   if (key === mapKey) return;
   mapKey = key;
-  const S = Math.max(3, Math.min(7, Math.floor(200 / Math.max(b.cols, b.rows))));
-  cv.width = b.cols * S + 4; cv.height = b.rows * S + 4;
+  const team = new Set(figs.filter(f => f.owner || sideOf(f) === 'player').map(f => Math.floor(f.x) + ',' + Math.floor(f.z)));
+  const seen = (i, j) => { if (team.has(i + ',' + j)) return true; const t = state.tiles[i + ',' + j]; return !!t && t !== 'pit' && TILES[t]?.group !== 'Walls'; };
+  // only the part of the floor the team has seen, so it fills the box (like the DS top screen)
+  let i0 = Infinity, j0 = Infinity, i1 = -Infinity, j1 = -Infinity;
+  for (let i = b.x; i < b.x + b.cols; i++) for (let j = b.z; j < b.z + b.rows; j++) if (seen(i, j)) { i0 = Math.min(i0, i); j0 = Math.min(j0, j); i1 = Math.max(i1, i); j1 = Math.max(j1, j); }
+  if (i0 === Infinity) { i0 = i1 = Math.floor(me.x); j0 = j1 = Math.floor(me.z); }
+  const PADC = 2, cw = i1 - i0 + 1 + PADC * 2, ch = j1 - j0 + 1 + PADC * 2;
+  const W = cv.width = 264, H = cv.height = 200;                      // drawn at 2x, shown at 132 x 100
+  const S = Math.max(4, Math.min(22, Math.floor(Math.min((W - 8) / cw, (H - 8) / ch))));
+  const ox = Math.round((W - cw * S) / 2) - (i0 - PADC) * S, oy = Math.round((H - ch * S) / 2) - (j0 - PADC) * S;
+  const X = i => ox + i * S, Y = j => oy + j * S;
   const g = cv.getContext('2d');
-  g.clearRect(0, 0, cv.width, cv.height);
-  const X = i => 2 + (i - b.x) * S, Y = j => 2 + (j - b.z) * S;
-  const seen = (i, j) => { const t = state.tiles[i + ',' + j]; return t && t !== 'pit' && TILES[t]?.group !== 'Walls'; };
-  for (let i = b.x; i < b.x + b.cols; i++) for (let j = b.z; j < b.z + b.rows; j++) {
-    const t = state.tiles[i + ',' + j];
+  g.clearRect(0, 0, W, H);
+  const e = Math.max(1, Math.round(S / 6));
+  for (let i = i0 - 1; i <= i1 + 1; i++) for (let j = j0 - 1; j <= j1 + 1; j++) {
     if (!seen(i, j)) continue;
-    g.fillStyle = 'rgba(70,140,255,0.55)'; g.fillRect(X(i), Y(j), S, S);           // DS blue for floor you've seen
-    g.fillStyle = 'rgba(190,225,255,0.95)';                                          // a light edge where it meets a wall or darkness
-    if (!seen(i, j - 1)) g.fillRect(X(i), Y(j), S, 1);
-    if (!seen(i, j + 1)) g.fillRect(X(i), Y(j) + S - 1, S, 1);
-    if (!seen(i - 1, j)) g.fillRect(X(i), Y(j), 1, S);
-    if (!seen(i + 1, j)) g.fillRect(X(i) + S - 1, Y(j), 1, S);
-    if (t === 'stairs') { g.fillStyle = '#ffffff'; g.fillRect(X(i) + 1, Y(j) + 1, S - 2, S - 2); g.fillStyle = '#2a6bd8'; g.fillRect(X(i) + 2, Y(j) + 2, S - 4, S - 4); }
-    else if (t === 'chest' || t === 'item') { g.fillStyle = '#7fe6ff'; g.beginPath(); g.arc(X(i) + S / 2, Y(j) + S / 2, S / 3, 0, 7); g.fill(); }
+    const t = state.tiles[i + ',' + j];
+    g.fillStyle = 'rgba(70,140,255,0.6)'; g.fillRect(X(i), Y(j), S, S);           // DS blue for floor you've seen
+    g.fillStyle = 'rgba(200,230,255,0.95)';                                          // a light edge where it meets a wall or darkness
+    if (!seen(i, j - 1)) g.fillRect(X(i), Y(j), S, e);
+    if (!seen(i, j + 1)) g.fillRect(X(i), Y(j) + S - e, S, e);
+    if (!seen(i - 1, j)) g.fillRect(X(i), Y(j), e, S);
+    if (!seen(i + 1, j)) g.fillRect(X(i) + S - e, Y(j), e, S);
+    if (t === 'stairs') { g.fillStyle = '#ffffff'; g.fillRect(X(i) + e, Y(j) + e, S - 2 * e, S - 2 * e); g.fillStyle = '#2a6bd8'; g.fillRect(X(i) + 2 * e, Y(j) + 2 * e, S - 4 * e, S - 4 * e); }
+    else if (t === 'chest' || t === 'item') { g.fillStyle = '#7fe6ff'; g.beginPath(); g.arc(X(i) + S / 2, Y(j) + S / 2, S / 3.2, 0, 7); g.fill(); }
   }
-  const me = myMini();
   for (const f of figs) {
-    const ally = !!f.owner || sideOf(f) === 'player';
-    g.fillStyle = f.id === me?.id ? '#ffe04a' : ally ? '#9cff6a' : '#ff4d4d';
-    g.beginPath(); g.arc(X(Math.floor(f.x)) + S / 2, Y(Math.floor(f.z)) + S / 2, f.id === me?.id ? S * 0.55 : S * 0.42, 0, 7); g.fill();
-    if (f.id === me?.id) { g.strokeStyle = '#7a5a00'; g.lineWidth = 1; g.stroke(); }
+    const ally = !!f.owner || sideOf(f) === 'player', mine = f.id === me.id;
+    g.fillStyle = mine ? '#ffe04a' : ally ? '#9cff6a' : '#ff4d4d';
+    g.beginPath(); g.arc(X(Math.floor(f.x)) + S / 2, Y(Math.floor(f.z)) + S / 2, S * (mine ? 0.42 : 0.34), 0, 7); g.fill();
+    g.strokeStyle = '#0b1020'; g.lineWidth = Math.max(1, S / 10); g.stroke();
   }
 }
 function tick(now) {
@@ -6214,7 +6222,7 @@ function renderHudOwn() {
   const cur = c && state.figures[c.order[c.turn]?.id];
   const turn = c ? (cur?.id === f.id ? 'Your turn!' : `${cur && figVisible(cur) ? cur.name : 'Enemy'}'s turn`) : state.party?.done?.[f.id] ? 'Waiting for the others' : 'Exploring';
   const out = fainted(f), mine = c ? cur?.id === f.id : !state.party?.done?.[f.id];
-  $('hudTurn').textContent = [D ? `${floorLabel(D)}` : '', out ? 'Fainted' : turn].filter(Boolean).join(' · ');
+  $('hudTurn').textContent = [D ? `${D.name} ${floorLabel(D)}` : '', out ? 'Fainted' : turn].filter(Boolean).join(' · ');
   // whether this turn's action (an attack or a Dash) is still free
   const spent = actionSpent(f);
   $('hudAct').textContent = out ? '' : c && !mine ? '' : spent ? '✖ Action used this turn' : '✔ Action ready (attack or Dash)';
