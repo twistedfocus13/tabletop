@@ -8,7 +8,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { dieKit, dieMaterials, simulate, readDie } from './dice.js?v=112';
 import { reachable, lineOfSight, distance, adjacent, cellsOf, BLOCKS_MOVE, STATUSES, DUNGEON_EVENTS, EVENT_INFO, directionFor, lootFor } from './rules.js?v=112';
 
-const VERSION = 116;                              // raised by bump.py on every publish
+const VERSION = 117;                              // raised by bump.py on every publish
 // The page and this code must be the same version. GitHub Pages' cache can hand out an old copy of the page together
 // with the newest code; new windows (like the turn order) are then missing from the page and never show (Adam 11-04).
 // When they don't match, load a fresh copy of the page once (the extra 'fresh' word makes every cache fetch it anew).
@@ -274,11 +274,16 @@ function logForViewer(cid) {
 }
 // Only the public floor presentation belongs on a player's client.
 // Spawn tables, enemy species, trap counts and room layout stay GM-only.
+// 11-29 (Twistedfocus: "Make the stairs go up or down (depending on if it is a BF or F)"): a dungeon is either basement
+// floors (B1F, B2F... stairs go down) or floors going up (1F, 2F... stairs go up, like a tower)
+const floorLabel = (D, n = D?.floor) => (D?.up ? '' : 'B') + n + 'F';
+// the dungeon whose random floor is on this board (the team's, or one the GM prepared on another layer)
+const dungeonOn = b => b && [state.dungeon, ...Object.values(state.prep || {})].find(D => D && D.board === b.id) || null;
 function dungeonView() {
   const d = state.dungeon;
   if (!d) return null;
-  const { board, name, floor, look, desc } = d;
-  return { board, name, floor, look, desc };
+  const { board, name, floor, look, desc, up } = d;
+  return { board, name, floor, look, desc, up: !!up };
 }
 function viewFor(cid) {
   const figures = {}, tiles = {};
@@ -1330,7 +1335,7 @@ function handle(msg, from) {
       const o = msg.opts || {}, num = (v, lo, hi, d) => Math.max(lo, Math.min(hi, Math.round(+v) || (v === 0 || v === '0' ? 0 : d)));
       const D = { board: b.id, name: clean(o.name, 30) || 'Mystery Dungeon', floor: num(o.floor, 1, 99, 1), look: habitatLook(o.habitat) || (FLOOR_LOOKS[o.look] ? o.look : 'cave'),
         size: FLOOR_SIZES[o.size] ? o.size : '', enemies: num(o.enemies, 0, 12, 3), foes: clean(o.foes, 200), items: num(o.items, 0, 8, 2),
-        events: num(o.events, 0, 8, 2), traps: num(o.traps, 0, 10, 2) };
+        events: num(o.events, 0, 8, 2), traps: num(o.traps, 0, 10, 2), up: o.up === true || o.up === 'up' };
       // 11-22 (Twistedfocus): a dungeon description, typed here or sent from the site's Dungeon panel; a next floor keeps it
       D.desc = String(o.desc ?? '').replace(/[\u0000-\u0008\u000b-\u001f]/g, '').trim().slice(0, 600) ||
         (state.dungeon?.name === D.name ? state.dungeon.desc || '' : '');
@@ -1345,7 +1350,7 @@ function handle(msg, from) {
       if (state.combat && state.combat.order[state.combat.turn]?.id !== f.id && !gm) { note(from, `Wait for ${f.name}'s turn.`); return; }
       const next = (state.live || 1) + 1;
       if (state.boards.some(x => layerOf(x) === next)) {          // the GM prepared the next layer: the team goes there
-        addLog({ kind: 'sys', text: `${f.name} takes the stairs! The team goes down.` });
+        addLog({ kind: 'sys', text: `${f.name} takes the stairs! The team goes ${state.dungeon?.up ? 'up' : 'down'}.` });
         goLive(next);
         return;
       }
@@ -1356,7 +1361,7 @@ function handle(msg, from) {
         addLog({ kind: 'sys', text: 'Stairs only lead somewhere on a random floor: make one under Random floor (Combat tab).', to: state.gm });
         return;
       }
-      addLog({ kind: 'sys', text: `${f.name} takes the stairs! The team goes down to ${D.name} B${D.floor + 1}F.` });
+      addLog({ kind: 'sys', text: `${f.name} takes the stairs! The team goes ${D.up ? 'up' : 'down'} to ${D.name} ${floorLabel(D, D.floor + 1)}.` });
       D.floor++;
       makeFloor(b, D);
       break;
@@ -1586,13 +1591,15 @@ function siteRequest(r) {
   siteReqBusy = true;
   setTimeout(() => {                             // after the page has drawn (a confirm right away can freeze the first frame)
     try {
-      const ok = b && confirm(`The site's Dungeon panel asks for a floor: ${name} B${floor}F` + (r.habitat ? ` (${clean(r.habitat, 40)})` : '') + (r.desc ? `\n\n${String(r.desc).slice(0, 300)}` : '') +
+      const lbl = (r.up ? '' : 'B') + floor + 'F';
+      const ok = b && confirm(`The site's Dungeon panel asks for a floor: ${name} ${lbl}` + (r.habitat ? ` (${clean(r.habitat, 40)})` : '') + (r.desc ? `\n\n${String(r.desc).slice(0, 300)}` : '') +
         `\n\nMake it now on board "${b.name || b.id}"? Its terrain and every mini on it except the players' are replaced.`);
-      if (!ok) { addLog({ kind: 'sys', text: `Site asked for ${name} B${floor}F (not made).` }); return; }
+      if (!ok) { addLog({ kind: 'sys', text: `Site asked for ${name} ${lbl} (not made).` }); return; }
       $('floorName').value = name; $('floorNum').value = floor;
       if (r.desc != null) $('floorDesc').value = String(r.desc).slice(0, 600);
       // 11-29: the site's habitat + its wild Pokémon (picked at random on the site from The World of Pokémon's list)
       if (r.habitat != null) $('floorHabitat').value = habitatLook(r.habitat);
+      $('floorDir').value = r.up ? 'up' : 'down';
       if (r.wild) $('floorFoeNames').value = String(r.wild).slice(0, 200);
       act({ t: 'floorGen', board: b.id, opts: floorOptsNow() });
       if (r.event) addLog({ kind: 'sys', text: `Site event: ${clean(r.event, 60)}` });
@@ -2159,7 +2166,7 @@ function itemTiles(f, kind) {
 function setEnding(kind) {
   if (state.ending?.kind === kind) return;
   const D = state.dungeon;
-  state.ending = { kind, name: D?.name || 'the dungeon', floor: D?.floor || 0 };
+  state.ending = { kind, name: D?.name || 'the dungeon', floor: D?.floor || 0, up: !!D?.up };
   addLog({ kind: 'sys', text: { complete: 'Dungeon complete!', escaped: 'The team escaped!', whiteout: 'Every ally has fainted: the team whited out...' }[kind] });
   sendAll({ t: 'ending', ending: state.ending }); renderEnding(); save();
 }
@@ -2174,8 +2181,8 @@ function renderEnding() {
   if (!box) return;
   if (!E) { box.className = ''; return; }
   const title = { complete: 'Dungeon Complete!', escaped: 'Escaped!', whiteout: 'Whited out...' }[E.kind] || '';
-  const sub = { complete: `The team cleared ${E.name}.`, escaped: `The team escaped from ${E.name}${E.floor ? ` on B${E.floor}F` : ''}.`,
-    whiteout: `The whole team fainted in ${E.name}${E.floor ? ` on B${E.floor}F` : ''}.` }[E.kind] || '';
+  const sub = { complete: `The team cleared ${E.name}.`, escaped: `The team escaped from ${E.name}${E.floor ? ` on ${floorLabel(E)}` : ''}.`,
+    whiteout: `The whole team fainted in ${E.name}${E.floor ? ` on ${floorLabel(E)}` : ''}.` }[E.kind] || '';
   box.querySelector('.et').textContent = title;
   box.querySelector('.es').textContent = sub;
   // only the DM can close it; players wait for the DM (Adam)
@@ -2699,7 +2706,7 @@ function makeFloor(b, D) {
     pushFig(state.figures[id]); foes.push(id);
   }
   if (live) newFloorStart(D);
-  else { addLog({ kind: 'sys', text: `Layer ${layerOf(b)}: ${D.name} B${D.floor}F is ready. The stairs on the team's layer lead here.`, to: state.gm }); renderLayers(); }
+  else { addLog({ kind: 'sys', text: `Layer ${layerOf(b)}: ${D.name} ${floorLabel(D)} is ready. The stairs on the team's layer lead here.`, to: state.gm }); renderLayers(); }
   save();
   if (foes.length && names.length) loadIndex().then(({ species }) => {   // names that match a Pokémon on the site get its stats (and model)
     for (const id of foes) {
@@ -2731,7 +2738,7 @@ function newFloorStart(D) {
   if (state.combat) { state.combat = null; pushCombat(); }
   state.party = { turn: state.party.turn + 1, from: {}, dash: {} }; pushParty();
   state.areas = {}; pushAreas();
-  if (D) addLog({ kind: 'sys', text: `${D.name} B${D.floor}F` });
+  if (D) addLog({ kind: 'sys', text: `${D.name} ${floorLabel(D)}` });
   sendAll({ t: 'dungeon', dungeon: dungeonView(), fresh: !!D }); renderFloor(!!D);
 }
 // GM (or the stairs): the team moves to layer L. Players now see only that layer; a random floor waiting there starts.
@@ -2767,7 +2774,7 @@ function renderLayers() {
   for (let L = 1; L <= n; L++) {
     const o = document.createElement('option'), P = state.prep?.[L], D = state.dungeon;
     o.value = L;
-    o.textContent = `Layer ${L}` + (L === (state.live || 1) ? ' · the team is here' + (D ? ` (B${D.floor}F)` : '') : '') + (P ? ` · ${P.name} B${P.floor}F ready` : '') +
+    o.textContent = `Layer ${L}` + (L === (state.live || 1) ? ' · the team is here' + (D ? ` (${floorLabel(D)})` : '') : '') + (P ? ` · ${P.name} ${floorLabel(P)} ready` : '') +
       (state.boards.some(b => layerOf(b) === L) ? '' : ' · empty');
     sel.appendChild(o);
   }
@@ -2791,7 +2798,7 @@ function placeLayer(lib) {                       // the layer a saved place is o
 function layerName(L) {
   const bs = state.boards.filter(b => layerOf(b) === L), lib = bs.map(b => state.boardLib?.[b.lib]).find(Boolean);
   const P = state.prep?.[L], D = L === (state.live || 1) && state.dungeon;
-  return lib ? lib.name : D ? `${D.name} B${D.floor}F` : P ? `${P.name} B${P.floor}F` : `Layer ${L}`;
+  return lib ? lib.name : D ? `${D.name} ${floorLabel(D)}` : P ? `${P.name} ${floorLabel(P)}` : `Layer ${L}`;
 }
 function openPlace(lib) {
   let L = placeLayer(lib);
@@ -4255,9 +4262,17 @@ function piecesFor(type, x, z, links, seed, put) {
       put('rock', 'rock', place(x, 0.08, z, 0.4, 0.16, 0.35, rand(2) * 6));
       put('post', 'paper', place(x, 0.2, z, 0.08, 0.32, 0.08, rand(3) * 6, Math.PI / 2));
       break;
-    case 'stairs':                              // a stone slab standing clear of any floor (0.06), with steps climbing to the north
+    case 'stairs':                              // a stone slab standing clear of any floor (0.06)
       put('box', 'stairs', place(x, 0.05, z, 0.96, 0.1, 0.96));
-      for (let k = 0; k < 3; k++) put('box', 'stairs', place(x, 0.1 + (k + 1) * 0.015, z + 0.27 - k * 0.27, 0.8, (k + 1) * 0.03, 0.26));
+      if (dungeonOn(boardAt(x, z))?.up) {        // 11-29 going UP: a staircase climbing to the north, with side walls
+        for (let k = 0; k < 4; k++) put('box', 'stairs', place(x, 0.1 + (k + 1) * 0.055, z + 0.3 - k * 0.2, 0.72, (k + 1) * 0.11, 0.2));
+        for (const sx of [-0.41, 0.41]) put('box', 'stairs', place(x + sx, 0.36, z - 0.05, 0.1, 0.52, 0.86));
+      } else {                                   // going DOWN: steps sinking north into a dark opening, a low rim round it
+        for (let k = 0; k < 3; k++) put('box', 'stairs', place(x, 0.1 + (3 - k) * 0.012, z + 0.3 - k * 0.2, 0.68, 0.02, 0.2));
+        put('box', 'pit', place(x, 0.104, z - 0.3, 0.68, 0.012, 0.22));
+        for (const sx of [-0.41, 0.41]) put('box', 'stairs', place(x + sx, 0.16, z, 0.1, 0.12, 0.92));
+        put('box', 'stairs', place(x, 0.16, z - 0.43, 0.92, 0.12, 0.1));
+      }
       break;
     case 'goal':                                // a tall glowing crystal
       put('rock', 'crystal', place(x, 0.55, z, 0.42, 1.1, 0.42, rand(1) * 6));
@@ -4822,7 +4837,7 @@ function updatePrompts() {
       box.appendChild(b);
     }
     b.dataset.who = who.id;
-    b.textContent = '⬇ Go to the next floor';
+    b.textContent = state.dungeon?.up ? '⬆ Go up to the next floor' : '⬇ Go down to the next floor';
     b.disabled = !!preview;
     const [i, j] = k.split(',').map(Number);
     v.set(i + 0.5, 1.9, j + 0.5).project(camera);
@@ -5082,16 +5097,18 @@ function renderFloor(fresh) {
   if (!tag) return;
   tag.style.display = D ? '' : 'none';
   if (!D) return;
-  tag.textContent = `${D.name} · B${D.floor}F`;
+  tag.textContent = `${D.name} · ${floorLabel(D)}`;
   if ($('floorName') && document.activeElement !== $('floorName')) $('floorName').value = D.name;
   if ($('floorNum') && document.activeElement !== $('floorNum')) $('floorNum').value = D.floor;
   if ($('floorDesc') && document.activeElement !== $('floorDesc')) $('floorDesc').value = D.desc || '';
+  if ($('floorDir') && document.activeElement !== $('floorDir')) $('floorDir').value = D.up ? 'up' : 'down';
+  if ($('floorHabitat') && document.activeElement !== $('floorHabitat') && FLOOR_LOOKS[D.look]?.habitat) $('floorHabitat').value = D.look;
   tag.title = D.desc || '';
   if (!fresh) return;
   const ban = $('floorBanner');
   ban.innerHTML = '';
   const a = document.createElement('div'); a.textContent = D.name;
-  const n = document.createElement('div'); n.className = 'fl'; n.textContent = `B${D.floor}F`;
+  const n = document.createElement('div'); n.className = 'fl'; n.textContent = `${floorLabel(D)}`;
   ban.append(a, n);
   if (D.desc) { const ds = document.createElement('div'); ds.className = 'fdesc'; ds.textContent = D.desc; ban.appendChild(ds); }
   ban.classList.toggle('long', !!D.desc);
@@ -6197,7 +6214,7 @@ function renderHudOwn() {
   const cur = c && state.figures[c.order[c.turn]?.id];
   const turn = c ? (cur?.id === f.id ? 'Your turn!' : `${cur && figVisible(cur) ? cur.name : 'Enemy'}'s turn`) : state.party?.done?.[f.id] ? 'Waiting for the others' : 'Exploring';
   const out = fainted(f), mine = c ? cur?.id === f.id : !state.party?.done?.[f.id];
-  $('hudTurn').textContent = [D ? `B${D.floor}F` : '', out ? 'Fainted' : turn].filter(Boolean).join(' · ');
+  $('hudTurn').textContent = [D ? `${floorLabel(D)}` : '', out ? 'Fainted' : turn].filter(Boolean).join(' · ');
   // whether this turn's action (an attack or a Dash) is still free
   const spent = actionSpent(f);
   $('hudAct').textContent = out ? '' : c && !mine ? '' : spent ? '✖ Action used this turn' : '✔ Action ready (attack or Dash)';
@@ -6838,7 +6855,7 @@ function wirePanel() {
   });
   $('areaPlace').onclick = startAreaDraft;
   const floorOpts = floorOptsNow = () => ({ name: $('floorName').value, floor: $('floorNum').value, look: $('floorLook').value, size: $('floorSize').value,
-    enemies: $('floorFoes').value, foes: $('floorFoeNames').value, items: $('floorItems').value, events: $('floorEvents').value, traps: $('floorTraps').value, habitat: $('floorHabitat').value,
+    enemies: $('floorFoes').value, foes: $('floorFoeNames').value, items: $('floorItems').value, events: $('floorEvents').value, traps: $('floorTraps').value, habitat: $('floorHabitat').value, up: $('floorDir').value === 'up',
     desc: $('floorDesc').value });
   $('bgPick').onchange = () => act({ t: 'bg', bg: $('bgPick').value });
   $('floorLook').addEventListener('change', () => act({ t: 'bg', bg: $('floorLook').value }));
