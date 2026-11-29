@@ -8,7 +8,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { dieKit, dieMaterials, simulate, readDie } from './dice.js?v=112';
 import { reachable, lineOfSight, distance, adjacent, cellsOf, BLOCKS_MOVE, STATUSES, DUNGEON_EVENTS, EVENT_INFO, directionFor, lootFor } from './rules.js?v=112';
 
-const VERSION = 122;                              // raised by bump.py on every publish
+const VERSION = 123;                              // raised by bump.py on every publish
 // The page and this code must be the same version. GitHub Pages' cache can hand out an old copy of the page together
 // with the newest code; new windows (like the turn order) are then missing from the page and never show (Adam 11-04).
 // When they don't match, load a fresh copy of the page once (the extra 'fresh' word makes every cache fetch it anew).
@@ -3950,7 +3950,8 @@ function tileTexture(t, type = '') {
 }
 const LOOKS = { trunk: { color: '#5a3d22', planks: true }, metal: { color: '#4a4d52', seams: true }, spike: { color: '#b9bdc4', shiny: true },
   gold: { color: '#d8a83a', shiny: true }, pole: { color: '#5a3d22' }, flame: { color: '#ff8a1e', fire: true },
-  crystal: { color: '#5fe0ff', crystal: true }, paper: { color: '#e8d9a8' } };
+  crystal: { color: '#5fe0ff', crystal: true }, paper: { color: '#e8d9a8' },
+  chestWood: { color: '#8a5228', planks: true }, chestDark: { color: '#2a170c' }, iron: { color: '#3c3f45', shiny: true } };
 function kit(type) {
   if (!tileKit[type]) {
     const t = TILES[type] || LOOKS[type];
@@ -4212,6 +4213,7 @@ const SHAPES = {
   cone: new THREE.ConeGeometry(0.5, 1, 9),
   rock: new THREE.DodecahedronGeometry(0.5, 0),
   tent: new THREE.ConeGeometry(0.5, 1, 4),
+  dome: new THREE.CylinderGeometry(0.5, 0.5, 1, 18, 1, false, 0, Math.PI).rotateZ(Math.PI / 2),   // half a log lying along x, round side up (chest lids)
 };
 const _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _y = new THREE.Vector3(0, 1, 0);
 const _e = new THREE.Euler();
@@ -4282,11 +4284,32 @@ function piecesFor(type, x, z, links, seed, put) {
       put('post', 'pole', place(x + 0.36, 0.45, z - 0.3, 0.05, 0.9, 0.05));
       put('box', 'camp', place(x + 0.24, 0.75, z - 0.3, 0.24, 0.2, 0.02));
       break;
-    case 'chest': {                             // wooden chest with gold bands; open = lid standing up at the back
-      put('box', 'chest', place(x, 0.17, z, 0.62, 0.3, 0.42));
-      put('box', 'gold', place(x, 0.17, z, 0.64, 0.06, 0.44));
-      if (t.open) put('box', 'chest', place(x, 0.42, z - 0.2, 0.62, 0.24, 0.05, 0, -0.35));
-      else put('box', 'chest', place(x, 0.36, z, 0.62, 0.1, 0.42));
+    case 'chest': {                             // 11-29 UPD 21 (Twistedfocus: "Increase the visual on the treasure chest for more detail"):
+      // a plank chest with a domed lid, gold bands, iron corners and a lock on the front (+z, the side the table faces)
+      const W = 0.66, D = 0.46, H = 0.3;
+      put('box', 'iron', place(x, 0.02, z, W + 0.04, 0.04, D + 0.04));                       // iron foot
+      put('box', 'chestWood', place(x, 0.04 + H / 2, z, W, H, D));                           // plank body
+      for (const sx of [-1, 1]) for (const sz of [-1, 1])                                    // iron corner caps
+        put('box', 'iron', place(x + sx * (W / 2 - 0.02), 0.04 + H / 2, z + sz * (D / 2 - 0.02), 0.06, H + 0.02, 0.06));
+      for (const bx of [-0.19, 0.19]) put('box', 'gold', place(x + bx, 0.04 + H / 2, z, 0.05, H + 0.01, D + 0.012));   // gold bands
+      const top = 0.04 + H;
+      if (t.open) {                              // lid swung back on its hinge, the inside dark, treasure showing
+        put('box', 'chestDark', place(x, top - 0.005, z, W - 0.06, 0.012, D - 0.06));
+        // the lid: a solid plank board standing up on the back hinge, leaning back a little (a tipped dome looked hollow)
+        const lz = z - D / 2 - 0.04, ly = top + D / 2 * 0.98;
+        put('box', 'chestWood', place(x, ly, lz, W, 0.06, D, 0, -1.75));
+        for (const bx of [-0.19, 0.19]) put('box', 'gold', place(x + bx, ly, lz - 0.004, 0.05, 0.068, D + 0.01, 0, -1.75));
+        put('box', 'iron', place(x, ly, lz - 0.002, W + 0.01, 0.064, 0.03, 0, -1.75));
+        for (const [cx, cz, r] of [[-0.14, 0.04, 0.4], [0.02, -0.05, 1.3], [0.13, 0.06, 2.2], [-0.04, 0.09, 3.1], [0.1, -0.09, 4.4]])   // gold coins
+          put('post', 'gold', place(x + cx, top + 0.012, z + cz, 0.09, 0.022, 0.09, r));
+        put('cone', 'crystal', place(x - 0.06, top + 0.05, z - 0.02, 0.09, 0.12, 0.09, 0.7));   // a gem
+      } else {
+        put('dome', 'chestWood', place(x, top, z, W, 0.26, D));                              // domed lid
+        for (const bx of [-0.19, 0.19]) put('dome', 'gold', place(x + bx, top, z, 0.05, 0.28, D + 0.014));
+        put('box', 'iron', place(x, top - 0.005, z, W + 0.012, 0.02, D + 0.012));          // the lid's iron rim
+        put('box', 'gold', place(x, top - 0.03, z + D / 2 + 0.01, 0.12, 0.14, 0.025));       // lock plate
+        put('box', 'iron', place(x, top - 0.04, z + D / 2 + 0.024, 0.03, 0.05, 0.01));       // keyhole
+      }
       break;
     }
     case 'flag':                                // your guild's flag on a pole
