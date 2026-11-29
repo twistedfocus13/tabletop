@@ -8,7 +8,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { dieKit, dieMaterials, simulate, readDie } from './dice.js?v=112';
 import { reachable, lineOfSight, distance, adjacent, cellsOf, BLOCKS_MOVE, STATUSES, DUNGEON_EVENTS, EVENT_INFO, directionFor, lootFor } from './rules.js?v=112';
 
-const VERSION = 113;                              // raised by bump.py on every publish
+const VERSION = 114;                              // raised by bump.py on every publish
 // The page and this code must be the same version. GitHub Pages' cache can hand out an old copy of the page together
 // with the newest code; new windows (like the turn order) are then missing from the page and never show (Adam 11-04).
 // When they don't match, load a fresh copy of the page once (the extra 'fresh' word makes every cache fetch it anew).
@@ -3543,6 +3543,32 @@ const snapOn = () => $('snapOn') ? $('snapOn').checked : true;
 // =====================================================================
 let renderer, scene, camera, controls, boardGroup, figRoot;
 const figMeshes = new Map();                    // figure id -> THREE.Group
+// 11-29 GM editing layers (Twistedfocus): which minis are "on" the layer picked in the GM rail.
+// 1 = on it (highlighted), -1 = on another layer (darkened), 0 = normal (players, peek view, no layer picked)
+let layerLookMode = '';
+const LAYER_GLOW = new THREE.Color('#ffd23f');
+function layerLook(f) {
+  if (!isHost || !gmView() || !layerLookMode) return 0;
+  const m = layerLookMode;
+  if (m === 'tokens') return f.hidden ? -1 : 1;           // Tokens layer = minis players can see
+  if (m === 'gm') return f.hidden ? 1 : -1;               // GM layer = secret minis
+  return -1;                                              // Map, Layers, Fog, Light: the minis step back
+}
+// what is on each scene layer, for the Layers panel of the GM rail (gm-layer-toolbar.js)
+window.ttLayerInfo = () => {
+  if (!isHost) return [];
+  const out = new Map();
+  for (const b of state.boards) {
+    const L = layerOf(b);
+    if (!out.has(L)) out.set(L, { layer: L, name: typeof layerName === 'function' ? layerName(L) : 'Layer ' + L, boards: 0, minis: 0, hidden: 0, here: L === gmLayer, team: L === (state.live || 1) });
+    out.get(L).boards++;
+  }
+  for (const f of Object.values(state.figures)) {
+    const b = boardAt(f.x, f.z), e = b && out.get(layerOf(b));
+    if (e) { e.minis++; if (f.hidden) e.hidden++; }
+  }
+  return [...out.values()].sort((a, b) => a.layer - b.layer);
+};
 const raycaster = new THREE.Raycaster();
 const floor = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 let selectedId = null;
@@ -4386,9 +4412,13 @@ function upsertFig(f, live) {
   u.side.material.color.set(SIDES[sideOf(f)].color);
   g.visible = !isHost || (gmView() ? gmSees(boardAt(f.x, f.z)) : figVisible(f));
   u.ring.visible = selectedId === f.id;
-  const out = fainted(f) ? 0.5 : 1, op = (f.hidden ? 0.4 : 1) * out;
+  // 11-29 (Twistedfocus: "The layers need to let the user know what's on the same layer (highlights or darkens)"):
+  // like Roll20, minis on the GM's picked editing layer stay bright and glow; the rest fade back
+  const lay = layerLook(f), out = (fainted(f) ? 0.5 : 1) * (lay < 0 ? 0.3 : 1), op = (f.hidden && !lay ? 0.4 : 1) * out;
   for (const m of [u.col, u.dark]) { m.transparent = op < 1; m.opacity = op; }
   if (u.spr) u.spr.mat.opacity = op;
+  if (lay > 0) u.side.material.color.lerp(LAYER_GLOW, 0.55);              // on the picked layer: a bright gold-tinted base
+  u.side.material.opacity = lay < 0 ? 0.3 : 0.9;
   // a model shares its materials with every copy, so a fainted one gets its own before fading
   if (u.holder.children.length && (out < 1 || u.faded)) {
     u.holder.traverse(o => {
@@ -5539,6 +5569,7 @@ document.addEventListener('gmtools:mode', e => {
   if (paintMode && gmEditMode !== 'map') { paintMode = false; $('paintBtn')?.classList.remove('on'); $('paintBtn').textContent = 'Paint: off'; }
   if (moveBoards && gmEditMode !== 'map') { moveBoards = false; $('moveBoards')?.classList.remove('on'); $('moveBoards').textContent = 'Move boards: off'; }
   document.body.dataset.gmEditMode = gmEditMode;
+  layerLookMode = gmEditMode; syncFigures();                 // highlight what is on this layer, darken the rest
 });
 document.addEventListener('gmtools:settings', e => {
   if (!isHost) return;

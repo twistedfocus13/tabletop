@@ -5,8 +5,8 @@
 (() => {
   "use strict";
   const modes = [
-    { id:"tokens", label:"Tokens", icon:"♟", help:"Select, move, or edit Pokémon minis. WASD and arrows move the selected mini." },
-    { id:"gm", label:"GM", icon:"♛", help:"Prepare secret NPCs and hidden areas. Use Hide / Reveal on the selected mini." },
+    { id:"tokens", label:"Tokens", icon:"♟", help:"Select, move, or edit Pokémon minis. WASD and arrows move the selected mini. Minis players can see are highlighted; secret GM minis are darkened." },
+    { id:"gm", label:"GM", icon:"♛", help:"Prepare secret NPCs and hidden areas. Use Hide / Reveal on the selected mini. Secret minis are highlighted; minis players can see are darkened." },
     { id:"map", label:"Map", icon:"▧", help:"Import a map picture, edit terrain, or move board geometry." },
     { id:"layers", label:"Layers", icon:"▱", help:"Switch GM scene layers. Moving players requires your confirmation." },
     { id:"fog", label:"Fog", icon:"◌", help:"Paint dark fog directly onto the map. Left-drag hides or reveals grid squares only on the selected GM layer." },
@@ -87,6 +87,27 @@
         original.dispatchEvent(new Event("change", { bubbles:true }));
       });
       panel.append(select);
+      // 11-29 (Twistedfocus): show what is on each layer; the one you are looking at is highlighted
+      const info = typeof window.ttLayerInfo === "function" ? window.ttLayerInfo() : [];
+      if (info.length) {
+        const list = make("div", "gm-layer-list");
+        for (const l of info) {
+          const row = make("button", "gm-layer-row" + (l.here ? " here" : ""));
+          row.type = "button";
+          const what = l.boards + " board" + (l.boards === 1 ? "" : "s") + " · " + l.minis + " mini" + (l.minis === 1 ? "" : "s") + (l.hidden ? " (" + l.hidden + " hidden)" : "");
+          row.append(make("b", "", l.name + (l.team ? " 👥" : "")), make("small", "", what));
+          row.title = l.here ? "You are looking at this layer" : "Look at this layer";
+          row.addEventListener("click", () => {
+            const original = byId("layerPick");
+            if (!original || l.here) return;
+            original.value = String(l.layer);
+            original.dispatchEvent(new Event("change", { bubbles:true }));
+            setTimeout(renderPanel, 50);
+          });
+          list.append(row);
+        }
+        panel.append(list, make("p", "gm-layer-panel-help", "👥 = the team is on it. Minis step back while this tool is on; pick Tokens or GM to work with them."));
+      }
       actions.append(
         tool("Refresh layers", () => renderPanel()),
         tool("+ New layer", () => { useTab("boards"); nativeClick("layerNew"); renderPanel(); }),

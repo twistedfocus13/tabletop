@@ -656,6 +656,11 @@
   .gm-layer-action:hover { background:#69472b; }
   .gm-layer-select { width:100%; margin:5px 0 9px; border-radius:7px; padding:7px; color:#f5e9d8; background:#3a3028; border:1px solid #896c49; }
   .gm-layer-field { font-size:12px; color:#f4c680; font-weight:600; }
+  /* 11-29: what is on each layer; the one being looked at is highlighted */
+  .gm-layer-list { display:grid; gap:4px; margin:0 0 8px; }
+  .gm-layer-row { display:flex; flex-direction:column; align-items:flex-start; gap:1px; text-align:left; padding:6px 8px; border-radius:7px; cursor:pointer; color:#bfb5a6; background:#2b2622; border:1px solid #4a3c2f; opacity:.75; }
+  .gm-layer-row b { font-size:12px; } .gm-layer-row small { font-family:system-ui,sans-serif; font-size:11px; }
+  .gm-layer-row.here { color:#fff; background:#155a41; border-color:#54c99a; opacity:1; box-shadow:0 0 0 1px #ffd23f55; }
   @media (max-width:700px) {
     #gmLayerToolbar { left:6px; top:70px; }
     .gm-layer-button { width:46px; min-height:46px; }
@@ -1200,10 +1205,10 @@
     "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
 } }
 </script>
-<script type="module" src="tabletop.js?v=113"></script>
+<script type="module" src="tabletop.js?v=114"></script>
 <script defer src="campaigns/voice-of-the-forest/library.js?v=2"></script>
 <script defer src="peeko-chat.js?v=1"></script>
-<script defer src="gm-layer-toolbar.js?v=2"></script>
+<script defer src="gm-layer-toolbar.js?v=3"></script>
 <script defer src="roll20-shell.js?v=1"></script>
 </body>
 </html>
