@@ -21,6 +21,7 @@
   let active="chat";
   let dock=null;
   const remember = () => {try{localStorage.setItem("tabletop.roll20Tab",active);}catch{}};
+  const isGm=()=>document.body.classList.contains("gm")&&!document.body.classList.contains("previewing");
   function show(tab, save=true) {
     if (!tabs.some(t=>t.id===tab)) return;
     active=tab;
@@ -89,9 +90,9 @@
     if(layerBar&&layerButtons&&!$("r20QuickTools")){
       const quick=make("div","r20-quick-tools");quick.id="r20QuickTools";
       const options=[
-        {icon:"➤",name:"Select tokens",run:()=>layerButtons.querySelector('[data-layer-mode="tokens"]')?.click()},
-        {icon:"✋",name:"Pan the map",run:()=>{layerButtons.querySelector('[data-layer-mode="tokens"]')?.click();}},
-        {icon:"✎",name:"Paint terrain",run:()=>{
+        {icon:"➤",name:"Select tokens",run:()=>{ if(isGm()) layerButtons.querySelector('[data-layer-mode="tokens"]')?.click(); }},
+        {icon:"✋",name:"Pan the map",run:()=>{ if(isGm()) layerButtons.querySelector('[data-layer-mode="tokens"]')?.click(); }},
+        {icon:"✎",name:"Paint terrain",gm:true,run:()=>{
           layerButtons.querySelector('[data-layer-mode="map"]')?.click();
           $("gmTabs")?.querySelector('[data-tab="terrain"]')?.click();
           if(!$("paintBtn")?.classList.contains("on"))$("paintBtn")?.click();
@@ -106,9 +107,24 @@
         button.type="button";button.title=item.name;
         button.setAttribute("aria-label",item.name);
         button.addEventListener("click",item.run);
+        if(item.gm)button.classList.add("r20-gm-only");
         quick.append(button);
       }
-      layerBar.append(quick);
+      // 11-29 (Twistedfocus: "This should be global"): the rail is its own piece for everyone (GM and players), not part of
+      // the GM's layer tab bar, so it stays when that bar is collapsed; placeRail() keeps it beside the bar / under the HUD
+      ($("game")||document.body).append(quick);
+      const placeRail=()=>{
+        const gm=isGm(), r=quick.style;
+        if(gm&&layerBar.offsetParent){
+          const holder=(quick.offsetParent||document.body).getBoundingClientRect(), b=layerBar.getBoundingClientRect();
+          r.left=Math.round(b.right-holder.left+6)+"px"; r.top=Math.round(b.top-holder.top)+"px";
+        } else {
+          let top=70;
+          for(const id of ["hud","teamTiles"]){const e=$(id);if(e&&e.offsetParent&&getComputedStyle(e).display!=="none"){top=Math.max(top,Math.round(e.getBoundingClientRect().bottom)+10);}}
+          r.left="10px"; r.top=top+"px";
+        }
+      };
+      placeRail(); setInterval(placeRail,400); addEventListener("resize",placeRail);
     }
     // Move the real components; never duplicate their IDs or handlers.
     $("r20Chat").append(logSec);

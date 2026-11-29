@@ -222,6 +222,23 @@
       btn.addEventListener("click", () => chooseMode(spec.id));
       items.append(btn);
     }
+    // 11-29 (Twistedfocus: "The other hotbar should be collapsible"): fold the big Tokens/GM/Map... bar into one small
+    // button showing the active tool; remembered on this device
+    const fold = make("button", "gm-layer-fold", "");
+    fold.type = "button"; fold.id = "gmLayerFold";
+    const setFold = on => {
+      bar.classList.toggle("rail-collapsed", on);
+      const spec = modes.find(x => x.id === mode) || modes[0];
+      fold.textContent = on ? spec.icon + " ▸" : "◂ Hide";
+      fold.title = on ? "Show the tool bar (" + spec.label + ")" : "Hide the tool bar";
+      fold.setAttribute("aria-expanded", String(!on));
+      try { localStorage.setItem("tabletop.gmRailFolded", on ? "1" : ""); } catch {}
+    };
+    fold.addEventListener("click", () => setFold(!bar.classList.contains("rail-collapsed")));
+    const col = make("div", "gm-layer-col"); bar.insertBefore(col, items); col.append(fold, items);
+    document.addEventListener("gmtools:mode", () => { if (bar.classList.contains("rail-collapsed")) setFold(true); });
+    let folded = false; try { folded = !!localStorage.getItem("tabletop.gmRailFolded"); } catch {}
+    setFold(folded);
     toggle.addEventListener("click", () => {
       const open = bar.classList.toggle("panel-open");
       toggle.setAttribute("aria-expanded", String(open));
