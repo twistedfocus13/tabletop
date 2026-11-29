@@ -8,7 +8,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { dieKit, dieMaterials, simulate, readDie } from './dice.js?v=112';
 import { reachable, lineOfSight, distance, adjacent, cellsOf, BLOCKS_MOVE, STATUSES, DUNGEON_EVENTS, EVENT_INFO, directionFor, lootFor } from './rules.js?v=112';
 
-const VERSION = 121;                              // raised by bump.py on every publish
+const VERSION = 122;                              // raised by bump.py on every publish
 // The page and this code must be the same version. GitHub Pages' cache can hand out an old copy of the page together
 // with the newest code; new windows (like the turn order) are then missing from the page and never show (Adam 11-04).
 // When they don't match, load a fresh copy of the page once (the extra 'fresh' word makes every cache fetch it anew).
@@ -5792,16 +5792,22 @@ function floorAt(e) {
 const canMove = f => f && (gmView() || (!isHost && f.owner === clientId));
 
 let painting = false, paintMode = false, paintType = 'stone', attachFor = null;
-let gmTool = 'pan';                                // 'pan' (default: drags move the camera only) or 'select' (pick and move minis)
-const setGmTool = t => { gmTool = t === 'select' ? 'select' : 'pan'; document.body.dataset.gmTool = gmTool;
-  document.dispatchEvent(new CustomEvent('gmtools:toolstate', { detail: { tool: gmTool } })); if (gmTool === 'pan') select(null); };
+// 11-29 UPD 19/20: the GM's tool. 'pan' (default) = every drag moves the camera, nothing else, on every layer (UPD 20: the
+// terrain brush used to stay on after ✋ and pan-drags painted stone); 'select' = pick and move minis (Tokens / GM layers);
+// 'edit' = the layer's own brush (Map paint, Fog, Light)
+let gmTool = 'pan';
+const setGmTool = t => {
+  gmTool = t === 'select' || t === 'edit' ? t : 'pan'; document.body.dataset.gmTool = gmTool;
+  if (gmTool === 'pan') { select(null); window.ttBrushesOff?.(); gmPainting = false; painting = false; }
+  document.dispatchEvent(new CustomEvent('gmtools:toolstate', { detail: { tool: gmTool } }));
+};
 document.addEventListener('gmtools:tool', e => setGmTool(e.detail?.tool));
 let gmEditMode = 'tokens', gmBrush = 'hide', gmBrushSize = 1, gmLightRadius = 5, gmLightColor = '#ffcc82';
 let gmPainting = false, lastGmPaint = '', lastGmPaintAt = 0;
 document.addEventListener('gmtools:mode', e => {
   if (!isHost || !gmView()) return;
   gmEditMode = e.detail?.mode || 'tokens';
-  if (e.detail?.user) setGmTool(gmEditMode === 'tokens' || gmEditMode === 'gm' ? 'select' : 'pan');   // picking Tokens/GM = ready to move minis
+  if (e.detail?.user) setGmTool(gmEditMode === 'tokens' || gmEditMode === 'gm' ? 'select' : 'edit');   // picking a layer = ready to use it
   gmPainting = false; painting = false;
   if (paintMode && gmEditMode !== 'map') { paintMode = false; $('paintBtn')?.classList.remove('on'); $('paintBtn').textContent = 'Paint: off'; }
   if (moveBoards && gmEditMode !== 'map') { moveBoards = false; $('moveBoards')?.classList.remove('on'); $('moveBoards').textContent = 'Move boards: off'; }
@@ -5844,7 +5850,18 @@ function paintAt(e) {
   const p = floorAt(e), k = p && cellAt(p);
   if (!k) return;
   const want = paintType === 'erase' ? null : paintType;
-  if ((state.tiles[k] || null) !== want) act({ t: 'tiles', set: { [k]: want } });
+  if ((state.tiles[k] || null) !== want) {
+    const st = paintUndo[paintUndo.length - 1]; if (st && !(k in st)) st[k] = state.tiles[k] || null;   // what was there, for Undo
+    act({ t: 'tiles', set: { [k]: want } });
+  }
+}
+// UPD 20: undo the last painted strokes (Ctrl+Z, or the Undo button next to Paint)
+const paintUndo = [];
+function undoPaint() {
+  while (paintUndo.length && !Object.keys(paintUndo[paintUndo.length - 1]).length) paintUndo.pop();
+  const st = paintUndo.pop();
+  if (!st) { status('Nothing painted to undo'); setTimeout(() => status(''), 1800); return; }
+  act({ t: 'tiles', set: st });
 }
 
 let rightClick = null;
@@ -5859,6 +5876,7 @@ function onDown(e) {
     return;                                     // the camera still turns if you drag
   }
   if (e.button !== 0 || e.target !== renderer.domElement) return;
+  if (isHost && gmView() && gmTool === 'pan' && !(areaDraft || pingArm || e.altKey || itemFor || attackFor || attachFor)) return;   // UPD 20: ✋ only pans
   if (isHost && gmView() && gmEditMode === 'fog') {
     e.stopPropagation(); gmPainting = true; lastGmPaint = ''; gmPaintAt(e); return;
   }
@@ -5914,7 +5932,7 @@ function onDown(e) {
     select(id);
     return;
   }
-  if (paintMode && isHost) { e.stopPropagation(); painting = true; paintAt(e); return; }
+  if (paintMode && isHost) { e.stopPropagation(); painting = true; paintUndo.push({}); if (paintUndo.length > 40) paintUndo.shift(); paintAt(e); return; }
   if (moveBoards && isHost) {
     const p = floorAt(e), b = p && boardAt(p.x, p.z);
     if (b) { e.stopPropagation(); boardDrag = { id: b.id, sx: p.x, sz: p.z, bx: b.x, bz: b.z }; pickBoard(b.id); }
@@ -7028,6 +7046,9 @@ function wirePanel() {
       : hintText();
   };
   $('paintBtn').onclick = () => setPaint(!paintMode);
+  $('paintUndo').onclick = undoPaint;
+  addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && isHost && gmView() && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) { e.preventDefault(); undoPaint(); } });
+  window.ttBrushesOff = () => { setPaint(false); setMoveBoards(false); };
   $('fillTiles').onclick = () => {
     if (paintType === 'erase') return;
     const set = {};

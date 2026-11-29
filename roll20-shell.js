@@ -95,7 +95,7 @@
           if(cur!=="tokens"&&cur!=="gm") layerButtons.querySelector('[data-layer-mode="tokens"]')?.click();
           document.dispatchEvent(new CustomEvent("gmtools:tool",{detail:{tool:"select"}})); }},
         {icon:"✋",name:"Pan the map (tokens stay put)",tool:"pan",run:()=>{ if(isGm()) document.dispatchEvent(new CustomEvent("gmtools:tool",{detail:{tool:"pan"}})); }},
-        {icon:"✎",name:"Paint terrain",gm:true,run:()=>{
+        {icon:"✎",name:"Paint terrain",gm:true,tool:"edit",run:()=>{ document.dispatchEvent(new CustomEvent("gmtools:tool",{detail:{tool:"edit"}}));
           layerButtons.querySelector('[data-layer-mode="map"]')?.click();
           $("gmTabs")?.querySelector('[data-tab="terrain"]')?.click();
           if(!$("paintBtn")?.classList.contains("on"))$("paintBtn")?.click();
