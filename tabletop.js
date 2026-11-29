@@ -8,7 +8,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { dieKit, dieMaterials, simulate, readDie } from './dice.js?v=112';
 import { reachable, lineOfSight, distance, adjacent, cellsOf, BLOCKS_MOVE, STATUSES, DUNGEON_EVENTS, EVENT_INFO, directionFor, lootFor } from './rules.js?v=112';
 
-const VERSION = 124;                              // raised by bump.py on every publish
+const VERSION = 125;                              // raised by bump.py on every publish
 // The page and this code must be the same version. GitHub Pages' cache can hand out an old copy of the page together
 // with the newest code; new windows (like the turn order) are then missing from the page and never show (Adam 11-04).
 // When they don't match, load a fresh copy of the page once (the extra 'fresh' word makes every cache fetch it anew).
@@ -282,8 +282,8 @@ const dungeonOn = b => b && [state.dungeon, ...Object.values(state.prep || {})].
 function dungeonView() {
   const d = state.dungeon;
   if (!d) return null;
-  const { board, name, floor, look, desc, up } = d;
-  return { board, name, floor, look, desc, up: !!up };
+  const { board, name, floor, look, desc, up, boss } = d;
+  return { board, name, floor, look, desc, up: !!up, boss: !!boss };
 }
 function viewFor(cid) {
   const figures = {}, tiles = {};
@@ -751,6 +751,15 @@ function handle(msg, from) {
       const w = state.warp;
       if (!w || w.result || !w.voters.includes(from)) return;
       w.votes[from] = !!msg.yes;
+      if (w.rescue) {                           // UPD 23 rescue teleport: everyone answers; all yes = home, else the GM decides
+        if (w.voters.every(v => w.votes[v] != null)) {
+          w.result = w.voters.every(v => w.votes[v]) ? 'out' : 'split';
+          if (w.result === 'out') setEnding('rescued');
+          else addLog({ kind: 'sys', text: `Not everyone wants to go home. ${w.rescue} waits for the GM.`, to: state.gm });
+        }
+        pushWarp();
+        break;
+      }
       if (!msg.yes || w.voters.every(v => w.votes[v])) {
         w.result = msg.yes ? 'out' : 'stay';
         if (msg.yes) setEnding('complete');
@@ -761,7 +770,38 @@ function handle(msg, from) {
     }
     case 'endingClose': {
       if (!gm) return;
-      state.ending = null; sendAll({ t: 'ending', ending: null }); renderEnding(); save();
+      const out = ['rescued', 'ended', 'complete', 'escaped'].includes(state.ending?.kind);
+      state.ending = null; sendAll({ t: 'ending', ending: null }); renderEnding();
+      if (out && state.dungeon) { state.dungeon = null; state.warp = null; pushWarp(); sendAll({ t: 'dungeon', dungeon: null }); renderFloor(); }
+      save();
+      break;
+    }
+    // ---- 11-29 UPD 23 (Twistedfocus: "a Rescue Teleportation button where Ralts or Abra asks the players if they want a
+    // port back home. Also want an end dungeon button. I also want a 'boss floor' button for the next floor") ----
+    case 'rescueStart': {
+      if (!gm) return;
+      const who = msg.who === 'Abra' ? 'Abra' : 'Ralts';
+      const voters = Object.entries(state.players).filter(([id, p]) => id !== state.gm && p.online !== false && Object.values(state.figures).some(x => x.owner === id)).map(([id]) => id);
+      state.warp = { rescue: who, voters, votes: {}, result: voters.length ? null : 'split' };
+      addLog({ kind: 'sys', text: `${who} appears: "Want me to teleport you back home?"` });
+      pushWarp();
+      break;
+    }
+    case 'rescueDo': {                          // GM: teleport everyone now (whatever the answers)
+      if (!gm || !state.warp?.rescue) return;
+      state.warp.result = 'out'; setEnding('rescued'); pushWarp();
+      break;
+    }
+    case 'endDungeon': {
+      if (!gm) return;
+      if (state.warp) { state.warp = null; pushWarp(); }
+      setEnding('ended');
+      break;
+    }
+    case 'bossNext': {
+      if (!gm) return;
+      state.bossNext = !!msg.on; save();
+      addLog({ kind: 'sys', text: state.bossNext ? 'The next floor will be a boss floor.' : 'The next floor is a normal floor again.', to: state.gm });
       break;
     }
     case 'warpClose': {
@@ -2166,8 +2206,9 @@ function itemTiles(f, kind) {
 function setEnding(kind) {
   if (state.ending?.kind === kind) return;
   const D = state.dungeon;
-  state.ending = { kind, name: D?.name || 'the dungeon', floor: D?.floor || 0, up: !!D?.up };
-  addLog({ kind: 'sys', text: { complete: 'Dungeon complete!', escaped: 'The team escaped!', whiteout: 'Every ally has fainted: the team whited out...' }[kind] });
+  state.ending = { kind, name: D?.name || 'the dungeon', floor: D?.floor || 0, up: !!D?.up, by: state.warp?.rescue || '' };
+  addLog({ kind: 'sys', text: { complete: 'Dungeon complete!', escaped: 'The team escaped!', whiteout: 'Every ally has fainted: the team whited out...',
+    rescued: `${state.ending.by || 'Ralts'} teleported the team back home!`, ended: 'The adventure ends here: the team heads back to town.' }[kind] });
   sendAll({ t: 'ending', ending: state.ending }); renderEnding(); save();
 }
 // host: after HP changes, a team with nobody left standing whites out
@@ -2180,9 +2221,10 @@ function renderEnding() {
   const box = $('endScreen'), E = state.ending;
   if (!box) return;
   if (!E) { box.className = ''; return; }
-  const title = { complete: 'Dungeon Complete!', escaped: 'Escaped!', whiteout: 'Whited out...' }[E.kind] || '';
+  const title = { complete: 'Dungeon Complete!', escaped: 'Escaped!', whiteout: 'Whited out...', rescued: 'Back Home!', ended: 'Dungeon Over' }[E.kind] || '';
   const sub = { complete: `The team cleared ${E.name}.`, escaped: `The team escaped from ${E.name}${E.floor ? ` on ${floorLabel(E)}` : ''}.`,
-    whiteout: `The whole team fainted in ${E.name}${E.floor ? ` on ${floorLabel(E)}` : ''}.` }[E.kind] || '';
+    whiteout: `The whole team fainted in ${E.name}${E.floor ? ` on ${floorLabel(E)}` : ''}.`,
+    rescued: `${E.by || 'Ralts'} teleported the team out of ${E.name} and back home.`, ended: `The team left ${E.name} and headed back to town.` }[E.kind] || '';
   box.querySelector('.et').textContent = title;
   box.querySelector('.es').textContent = sub;
   // only the DM can close it; players wait for the DM (Adam)
@@ -2622,6 +2664,8 @@ function floorPlanMD(W, H) {
   return { rooms, open, hall };
 }
 function makeFloor(b, D) {
+  // 11-29 UPD 23 (Twistedfocus: 'a "boss floor" button for the next floor'): the GM marks the next floor; it uses the mark up
+  D.boss = !!state.bossNext; if (state.bossNext) state.bossNext = false;
   const look = FLOOR_LOOKS[D.look], live = layerOf(b) === (state.live || 1);
   if (D.size) {                                 // the board takes the chosen size
     const old = { ...b };
@@ -2704,6 +2748,15 @@ function makeFloor(b, D) {
     const id = rid(8), name = names.length ? pick(names) : 'Wild Pokémon';
     state.figures[id] = { id, name, color: '#e0503c', size: '1', w: 1, d: 1, owner: null, hidden: false, side: 'enemy', job: '', x: b.x + c[0] + 0.5, z: b.z + c[1] + 0.5 };
     pushFig(state.figures[id]); foes.push(id);
+  }
+  if (D.boss) {                                  // the boss waits by the stairs: twice the size, the first wild name (or 'Boss')
+    const sk = Object.keys(state.tiles).find(k => state.tiles[k] === 'stairs' && boardAt(+k.split(',')[0] + 0.5, +k.split(',')[1] + 0.5) === b);
+    if (sk) {
+      const [si, sj] = sk.split(',').map(Number), id = rid(8), name = names.length ? names[0] : 'Boss';
+      state.figures[id] = { id, name, color: '#b0302a', size: '2', w: 2, d: 2, owner: null, hidden: false, side: 'enemy', job: 'Boss', ...freeSpot(si + 1, sj + 1, 2, 2) };
+      pushFig(state.figures[id]); foes.push(id);
+      addLog({ kind: 'sys', text: `Boss floor: ${name} guards the stairs.`, to: state.gm });
+    }
   }
   if (live) newFloorStart(D);
   else { addLog({ kind: 'sys', text: `Layer ${layerOf(b)}: ${D.name} ${floorLabel(D)} is ready. The stairs on the team's layer lead here.`, to: state.gm }); renderLayers(); }
@@ -5210,7 +5263,7 @@ function renderGmQuick() {
   let box = document.getElementById('gmQuick');
   if (!box) { box = document.createElement('div'); box.id = 'gmQuick'; pane.insertBefore(box, pane.firstChild); gmQuickKey = ''; }
   const D = state.dungeon, wild = D ? String(D.foes || '').split(',').map(x => x.trim()).filter(Boolean) : [], recent = quickRecent();
-  const key = JSON.stringify([D && [D.name, D.floor, D.up, D.foes], quickSide, quickArm, recent]);
+  const key = JSON.stringify([D && [D.name, D.floor, D.up, D.foes], quickSide, quickArm, recent, !!state.bossNext, !!state.warp, quickHelper]);
   if (key === gmQuickKey) return;
   if (box.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;   // don't redraw under her typing
   gmQuickKey = key;
@@ -5229,6 +5282,12 @@ function renderGmQuick() {
       <button id="gqNext" ${D ? '' : 'disabled'}>${nextIcon} Next floor${D ? ` (${floorLabel(D, D.floor + 1)})` : ''}</button>
       <button id="gqBack" ${D && D.floor > 1 ? '' : 'disabled'}>${backIcon} Back ${D?.up ? 'down' : 'up'}${D && D.floor > 1 ? ` (${floorLabel(D, D.floor - 1)})` : ''}</button>
       ${quickArm ? '<button id="gqCancel">✕ Cancel placing</button>' : ''}
+    </div>
+    <div class="gq-h">Rescue &amp; run</div>
+    <div class="gq-grid">
+      <div class="gq-rescue"><button id="gqRescue" ${D ? '' : 'disabled'}>🌀 Rescue Teleport</button><select id="gqHelper"><option ${quickHelper === 'Ralts' ? 'selected' : ''}>Ralts</option><option ${quickHelper === 'Abra' ? 'selected' : ''}>Abra</option></select></div>
+      <button id="gqEnd" ${D ? '' : 'disabled'}>🏁 End dungeon</button>
+      <button id="gqBoss" class="${state.bossNext ? 'on' : ''}">👑 Boss floor next: ${state.bossNext ? 'ON' : 'off'}</button>
     </div>`;
   box.querySelectorAll('[data-qside]').forEach(b => b.onclick = () => { quickSide = b.dataset.qside; if (quickArm && quickArm.kind !== 'event') quickArm.side = quickSide; gmQuickKey = ''; renderGmQuick(); });
   box.querySelectorAll('[data-q]').forEach(b => b.onclick = () => armQuick({ name: b.dataset.q, side: b.dataset.side, keep: $('gqKeep').checked }));
@@ -5240,7 +5299,12 @@ function renderGmQuick() {
   $('gqNext').onclick = () => quickFloor(1);
   $('gqBack').onclick = () => quickFloor(-1);
   if ($('gqCancel')) $('gqCancel').onclick = () => armQuick(null);
+  $('gqHelper').onchange = () => { quickHelper = $('gqHelper').value; };
+  $('gqRescue').onclick = () => { if (state.warp && !confirm('A question is already open. Ask again?')) return; act({ t: 'rescueStart', who: $('gqHelper').value }); };
+  $('gqEnd').onclick = () => { if (confirm(`End ${state.dungeon?.name || 'the dungeon'} now? Everyone sees "Dungeon Over" and the team heads back to town.`)) act({ t: 'endDungeon' }); };
+  $('gqBoss').onclick = () => { act({ t: 'bossNext', on: !state.bossNext }); gmQuickKey = ''; renderGmQuick(); };
 }
+let quickHelper = 'Ralts';
 setInterval(() => { if (isHost && renderer) renderGmQuick(); }, 1000);
 function renderFloor(fresh) {
   const D = state.dungeon, tag = $('floorTag');
@@ -5260,6 +5324,7 @@ function renderFloor(fresh) {
   const a = document.createElement('div'); a.textContent = D.name;
   const n = document.createElement('div'); n.className = 'fl'; n.textContent = `${floorLabel(D)}`;
   ban.append(a, n);
+  if (D.boss) { const bb = document.createElement('div'); bb.className = 'fboss'; bb.textContent = '👑 BOSS FLOOR'; ban.appendChild(bb); }
   if (D.desc) { const ds = document.createElement('div'); ds.className = 'fdesc'; ds.textContent = D.desc; ban.appendChild(ds); }
   ban.classList.toggle('long', !!D.desc);
   ban.classList.remove('show'); void ban.offsetWidth; ban.classList.add('show');
@@ -5469,11 +5534,13 @@ function closeAttack() {
 }
 
 // ---------- warp-out vote ----------
+const RESCUE_DEX = { Ralts: '0280', Abra: '0063' };
 function renderWarp() {
   const box = $('warpBox'), w = state.warp;
   if (!box) return;
   if (!w) { box.style.display = 'none'; return; }
   box.style.display = 'block';
+  if (w.rescue) { renderRescue(box, w); return; }
   const me = viewerId(), voted = w.votes[me] != null, n = Object.keys(w.votes).length;
   const name = id => state.players[id]?.name || '?';
   box.innerHTML = '<div class="evt">Warp out of the dungeon?</div><div class="evx"></div><div class="row evb"></div>';
@@ -5487,6 +5554,28 @@ function renderWarp() {
   else if (!w.result && voted) row.append('Waiting for the others...');
   if (gmView()) btn(w.result ? 'Close' : 'Cancel the vote', '', () => act({ t: 'warpClose' }));
   else if (w.result) btn('OK', '', () => { box.style.display = 'none'; });
+}
+
+function renderRescue(box, w) {
+  const me = viewerId(), name = id => (state.players[id]?.name || '?').replace(/[<>&]/g, '');
+  const pic = `https://raw.githubusercontent.com/PMDCollab/SpriteCollab/master/portrait/${RESCUE_DEX[w.rescue]}/Normal.png`;
+  box.innerHTML = `<div class="rescue"><img class="rpic" alt="${w.rescue}" src="${pic}"><div><div class="evt">${w.rescue}</div><div class="evx"></div></div></div><div class="row evb"></div>`;
+  const x = box.querySelector('.evx'), row = box.querySelector('.evb');
+  const btn = (t, cls, fn) => { const b = document.createElement('button'); b.textContent = t; if (cls) b.className = cls; b.onclick = fn; row.appendChild(b); };
+  if (w.result === 'out') x.innerHTML = '<b>Teleporting everyone back home!</b>';
+  else x.textContent = 'Want me to teleport you back home?';
+  if (gmView()) {
+    const list = w.voters.map(v => `${name(v)} ${w.votes[v] == null ? '…' : w.votes[v] ? '✔ yes' : '✖ no'}`).join(' · ');
+    x.innerHTML += `<div class="rv">${w.voters.length ? list : 'No players in the dungeon right now.'}</div>`;
+    if (w.result !== 'out') btn('Teleport everyone now', 'primary', () => act({ t: 'rescueDo' }));
+    btn(w.result === 'out' ? 'Close' : 'Cancel', '', () => act({ t: 'warpClose' }));
+    return;
+  }
+  if (!w.result && w.voters.includes(me) && w.votes[me] == null && !preview) {
+    btn('Yes, take me home', 'primary', () => act({ t: 'warpVote', yes: true }));
+    btn('No, keep exploring', '', () => act({ t: 'warpVote', yes: false }));
+  } else if (!w.result) row.append(w.votes[me] != null ? `You said ${w.votes[me] ? 'yes' : 'no'}. Waiting for the others...` : '');
+  else if (w.result === 'split') row.append('Not everyone said yes: the GM decides.');
 }
 
 // ---------- the GM's saved boards, in labelled groups ----------

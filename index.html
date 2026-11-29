@@ -125,6 +125,12 @@
   #endScreen.complete { background: radial-gradient(#1b2340ee, #0b1020f5); }
   #endScreen.escaped { background: radial-gradient(#1b3340ee, #0b1a20f5); }
   #endScreen.whiteout { background: #000; animation: endFade 3s ease forwards; }
+  #endScreen.rescued { background: radial-gradient(#2b1b40ee, #120b20f5); } #endScreen.ended { background: radial-gradient(#2a2a2aee, #101010f5); }
+  #endScreen.rescued .et { color: #e3b3ff; } #endScreen.ended .et { color: #f0e6d0; }
+  #floorBanner .fboss { color: #ff6b5b; font-size: .55em; letter-spacing: .12em; margin-top: 6px; text-shadow: 0 2px 0 #000; }
+  #warpBox .rescue { display: flex; gap: 10px; align-items: center; } #warpBox .rpic { width: 64px; height: 64px; border-radius: 8px; border: 2px solid #dfe6ff; image-rendering: pixelated; background: #0b1020; flex: none; }
+  #warpBox .rv { font-size: 13px; opacity: .85; margin-top: 4px; }
+  #gmQuick .gq-rescue { display: flex; gap: 4px; } #gmQuick .gq-rescue button { flex: 1; } #gmQuick .gq-rescue select { width: 74px; }
   #endScreen .et { font-size: 56px; font-weight: 700; text-shadow: 0 4px 0 #000; }
   #endScreen.complete .et { color: #ffd27a; } #endScreen.escaped .et { color: #7fd8ff; } #endScreen.whiteout .et { color: #e8e8e8; }
   #endScreen .es { font-size: 20px; color: #cfd8ff; max-width: 520px; }
@@ -1246,7 +1252,7 @@
     "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
 } }
 </script>
-<script type="module" src="tabletop.js?v=124"></script>
+<script type="module" src="tabletop.js?v=125"></script>
 <script defer src="campaigns/voice-of-the-forest/library.js?v=2"></script>
 <script defer src="peeko-chat.js?v=1"></script>
 <script defer src="gm-layer-toolbar.js?v=5"></script>
