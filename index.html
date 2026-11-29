@@ -745,6 +745,10 @@
   #r20QuickTools { position:absolute; left:10px; top:200px; z-index:7; }
   body:not(.gm) #r20QuickTools .r20-gm-only, body.previewing #r20QuickTools .r20-gm-only { display:none; }
   #game:not([style*="block"]) #r20QuickTools { display:none; }
+  #r20QuickTools .r20-quick-btn.on { background:#155a41; border-color:#54c99a; color:#fff; }
+  /* UPD 19: a long press on a button never pops the phone's Copy / Select all menu */
+  #gmLayerToolbar, #r20QuickTools, #placesBar, #actBar, #hud, #teamTiles, #turnStrip, #prompts, #gmBarBtn, #toggleSide, #ctrlBtn, #dsMap, button {
+    -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
   .gm-layer-col { display:flex; flex-direction:column; gap:4px; align-items:stretch; }
   .gm-layer-fold { font:700 11px var(--pix,system-ui); color:#f3dcc2; background:#2b2826; border:1px solid #66503a; border-radius:8px; padding:5px 6px; cursor:pointer; white-space:nowrap; }
   .gm-layer-fold:hover { border-color:#f1ab54; color:#fff; }
@@ -1227,10 +1231,10 @@
     "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
 } }
 </script>
-<script type="module" src="tabletop.js?v=120"></script>
+<script type="module" src="tabletop.js?v=121"></script>
 <script defer src="campaigns/voice-of-the-forest/library.js?v=2"></script>
 <script defer src="peeko-chat.js?v=1"></script>
-<script defer src="gm-layer-toolbar.js?v=4"></script>
-<script defer src="roll20-shell.js?v=2"></script>
+<script defer src="gm-layer-toolbar.js?v=5"></script>
+<script defer src="roll20-shell.js?v=3"></script>
 </body>
 </html>

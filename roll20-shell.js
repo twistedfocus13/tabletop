@@ -90,8 +90,11 @@
     if(layerBar&&layerButtons&&!$("r20QuickTools")){
       const quick=make("div","r20-quick-tools");quick.id="r20QuickTools";
       const options=[
-        {icon:"➤",name:"Select tokens",run:()=>{ if(isGm()) layerButtons.querySelector('[data-layer-mode="tokens"]')?.click(); }},
-        {icon:"✋",name:"Pan the map",run:()=>{ if(isGm()) layerButtons.querySelector('[data-layer-mode="tokens"]')?.click(); }},
+        // 11-29 UPD 19: ✋ = camera pan only (the GM's default), ➤ = pick and move minis (switches to the Tokens layer if needed)
+        {icon:"➤",name:"Select and move tokens",tool:"select",run:()=>{ if(!isGm())return; const cur=layerButtons.querySelector('.active')?.dataset.layerMode;
+          if(cur!=="tokens"&&cur!=="gm") layerButtons.querySelector('[data-layer-mode="tokens"]')?.click();
+          document.dispatchEvent(new CustomEvent("gmtools:tool",{detail:{tool:"select"}})); }},
+        {icon:"✋",name:"Pan the map (tokens stay put)",tool:"pan",run:()=>{ if(isGm()) document.dispatchEvent(new CustomEvent("gmtools:tool",{detail:{tool:"pan"}})); }},
         {icon:"✎",name:"Paint terrain",gm:true,run:()=>{
           layerButtons.querySelector('[data-layer-mode="map"]')?.click();
           $("gmTabs")?.querySelector('[data-tab="terrain"]')?.click();
@@ -108,6 +111,7 @@
         button.setAttribute("aria-label",item.name);
         button.addEventListener("click",item.run);
         if(item.gm)button.classList.add("r20-gm-only");
+        if(item.tool){button.dataset.tool=item.tool;button.classList.add("r20-gm-only");}
         quick.append(button);
       }
       // 11-29 (Twistedfocus: "This should be global"): the rail is its own piece for everyone (GM and players), not part of
@@ -124,6 +128,8 @@
           r.left="10px"; r.top=top+"px";
         }
       };
+      const markTool=t=>quick.querySelectorAll("[data-tool]").forEach(b=>b.classList.toggle("on",b.dataset.tool===t));
+      document.addEventListener("gmtools:toolstate",e=>markTool(e.detail?.tool)); markTool("pan");
       placeRail(); setInterval(placeRail,400); addEventListener("resize",placeRail);
     }
     // Move the real components; never duplicate their IDs or handlers.

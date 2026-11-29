@@ -8,7 +8,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { dieKit, dieMaterials, simulate, readDie } from './dice.js?v=112';
 import { reachable, lineOfSight, distance, adjacent, cellsOf, BLOCKS_MOVE, STATUSES, DUNGEON_EVENTS, EVENT_INFO, directionFor, lootFor } from './rules.js?v=112';
 
-const VERSION = 120;                              // raised by bump.py on every publish
+const VERSION = 121;                              // raised by bump.py on every publish
 // The page and this code must be the same version. GitHub Pages' cache can hand out an old copy of the page together
 // with the newest code; new windows (like the turn order) are then missing from the page and never show (Adam 11-04).
 // When they don't match, load a fresh copy of the page once (the extra 'fresh' word makes every cache fetch it anew).
@@ -5792,11 +5792,16 @@ function floorAt(e) {
 const canMove = f => f && (gmView() || (!isHost && f.owner === clientId));
 
 let painting = false, paintMode = false, paintType = 'stone', attachFor = null;
+let gmTool = 'pan';                                // 'pan' (default: drags move the camera only) or 'select' (pick and move minis)
+const setGmTool = t => { gmTool = t === 'select' ? 'select' : 'pan'; document.body.dataset.gmTool = gmTool;
+  document.dispatchEvent(new CustomEvent('gmtools:toolstate', { detail: { tool: gmTool } })); if (gmTool === 'pan') select(null); };
+document.addEventListener('gmtools:tool', e => setGmTool(e.detail?.tool));
 let gmEditMode = 'tokens', gmBrush = 'hide', gmBrushSize = 1, gmLightRadius = 5, gmLightColor = '#ffcc82';
 let gmPainting = false, lastGmPaint = '', lastGmPaintAt = 0;
 document.addEventListener('gmtools:mode', e => {
   if (!isHost || !gmView()) return;
   gmEditMode = e.detail?.mode || 'tokens';
+  if (e.detail?.user) setGmTool(gmEditMode === 'tokens' || gmEditMode === 'gm' ? 'select' : 'pan');   // picking Tokens/GM = ready to move minis
   gmPainting = false; painting = false;
   if (paintMode && gmEditMode !== 'map') { paintMode = false; $('paintBtn')?.classList.remove('on'); $('paintBtn').textContent = 'Paint: off'; }
   if (moveBoards && gmEditMode !== 'map') { moveBoards = false; $('moveBoards')?.classList.remove('on'); $('moveBoards').textContent = 'Move boards: off'; }
@@ -5915,6 +5920,10 @@ function onDown(e) {
     if (b) { e.stopPropagation(); boardDrag = { id: b.id, sx: p.x, sz: p.z, bx: b.x, bz: b.z }; pickBoard(b.id); }
     return;
   }
+  // 11-29 UPD 19 (Twistedfocus: "The default should be this to move the map with NO TOKENS being moved. Just a camera pan.
+  // Also only allow tokens to move on Tokens and GM layer"): the GM's pan tool (the default) and every layer except
+  // Tokens / GM leave minis alone, so the drag goes to the camera
+  if (isHost && gmView() && (gmTool === 'pan' || (gmEditMode !== 'tokens' && gmEditMode !== 'gm'))) return;
   const id = figAt(e);
   if (isHost && gmView() && id) {
     const candidate = state.figures[id];

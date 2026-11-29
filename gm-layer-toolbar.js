@@ -176,7 +176,7 @@
     mode = id;
     // All canvas clicks are now governed by the active editing mode.
     if (id === "fog" || id === "light") editing.brush = "hide";
-    document.dispatchEvent(new CustomEvent("gmtools:mode",{detail:{mode:id}}));
+    document.dispatchEvent(new CustomEvent("gmtools:mode",{detail:{mode:id,user:true}}));
     syncSettings();
     for (const btn of document.querySelectorAll("#gmLayerToolbar [data-layer-mode]")) {
       btn.classList.toggle("active", btn.dataset.layerMode === id);
