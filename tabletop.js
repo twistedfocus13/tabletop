@@ -1673,35 +1673,32 @@ function siteFeed() {
   // the site's bag is only read: each character's items show in the tabletop bag
   siteBagES = new EventSource(`${SITE_DB}/tables/${encodeURIComponent(code)}/bag.json`);
   siteStream(siteBagES, () => siteBagRaw, v => { siteBagRaw = v; }, syncSiteBag);
-  const apply = (ev, merge) => {
-    let d; try { d = JSON.parse(ev.data); } catch { return; }
-    const parts = (d.path || '/').split('/').filter(Boolean);
-    const setAt = (path, v) => {
-      if (!path.length) { siteParty = v && typeof v === 'object' ? v : {}; return; }
-      let o = siteParty;
-      for (const k of path.slice(0, -1)) o = o[k] = o[k] && typeof o[k] === 'object' ? o[k] : {};
-      if (v == null) delete o[path.at(-1)]; else o[path.at(-1)] = v;
-    };
-    if (merge) for (const [k, v] of Object.entries(d.data || {})) setAt([...parts, ...k.split('/')], v);
-    else setAt(parts, d.data);
-    syncSite(); renderSiteChars();
-  };
-  siteES.addEventListener('put', e => apply(e, false));
-  siteES.addEventListener('patch', e => apply(e, true));
+  siteStream(siteES, () => siteParty, v => { siteParty = v; }, () => { syncSite(); renderSiteChars(); });
 }
-// a Firebase live stream into one object
+// A Firebase live stream into one object. Keep received paths within own JSON fields.
+const siteSafeKey = k => k !== '__proto__' && k !== 'constructor' && k !== 'prototype';
 function siteStream(es, get, set, done) {
   const apply = (ev, merge) => {
-    let d; try { d = JSON.parse(ev.data); } catch { return; }
-    const parts = (d.path || '/').split('/').filter(Boolean);
+    let d;
+    try { d = JSON.parse(ev.data, (k, v) => siteSafeKey(k) ? v : undefined); }
+    catch { return; }
+    if (!d || typeof d.path !== 'string' || !Object.prototype.hasOwnProperty.call(d, 'data')) return;
+    const parts = d.path.split('/').filter(Boolean);
+    if (!parts.every(siteSafeKey)) return;
     const setAt = (path, v) => {
+      if (!path.every(siteSafeKey)) return;
       if (!path.length) { set(v && typeof v === 'object' ? v : {}); return; }
       let o = get();
-      for (const k of path.slice(0, -1)) o = o[k] = o[k] && typeof o[k] === 'object' ? o[k] : {};
+      for (const k of path.slice(0, -1)) {
+        const child = Object.prototype.hasOwnProperty.call(o, k) ? o[k] : null;
+        o = o[k] = child && typeof child === 'object' ? child : {};
+      }
       if (v == null) delete o[path.at(-1)]; else o[path.at(-1)] = v;
     };
-    if (merge) for (const [k, v] of Object.entries(d.data || {})) setAt([...parts, ...k.split('/')], v);
-    else setAt(parts, d.data);
+    if (merge) {
+      if (!d.data || typeof d.data !== 'object') return;
+      for (const [k, v] of Object.entries(d.data)) setAt([...parts, ...k.split('/').filter(Boolean)], v);
+    } else setAt(parts, d.data);
     done();
   };
   es.addEventListener('put', e => apply(e, false));
