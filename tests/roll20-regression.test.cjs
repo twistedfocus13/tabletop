@@ -62,6 +62,6 @@ test('right sidebar reuses the same live DOM elements, with no duplicate chat/di
  assert.match(shell,/\$\("r20Chat"\)\.append\(logSec\)/);
  assert.match(shell,/\$\("r20Dice"\)\.append\(dice\)/);
  assert.match(shell,/\$\("r20Players"\)\.append\(players\)/);
- assert.match(html,/roll20-shell\.js\?v=1/);
+ assert.match(html,/roll20-shell\.js\?v=\d+/);
  assert.match(html,/\.r20-roll-result/);
 });

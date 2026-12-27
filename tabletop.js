@@ -8,7 +8,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { dieKit, dieMaterials, simulate, readDie } from './dice.js?v=112';
 import { reachable, lineOfSight, distance, adjacent, cellsOf, BLOCKS_MOVE, STATUSES, DUNGEON_EVENTS, EVENT_INFO, directionFor, lootFor } from './rules.js?v=112';
 
-const VERSION = 125;                              // raised by bump.py on every publish
+const VERSION = 126;                              // raised by bump.py on every publish
 // The page and this code must be the same version. GitHub Pages' cache can hand out an old copy of the page together
 // with the newest code; new windows (like the turn order) are then missing from the page and never show (Adam 11-04).
 // When they don't match, load a fresh copy of the page once (the extra 'fresh' word makes every cache fetch it anew).
@@ -3107,7 +3107,7 @@ async function votfRestoreBackup(data) {
     votfSceneStatus('Creating a safety checkpoint before recovery…');
     const safety = await votfSnapshot('Safety before restoring ' + data.name);
     votfProgress('restore', 1, 4, 'Safety checkpoint verified');
-    clearTimeout(saveTimer);
+    saveSuspended = true; clearTimeout(saveTimer); saveTimer = 0; savePending = false;
     const existing = await blobs.dump();
     const desired = new Set(data.assets.map(([k]) => k));
     votfProgress('restore', 2, 4, 'Restoring image and model data');
@@ -3121,6 +3121,7 @@ async function votfRestoreBackup(data) {
     votfProgress('restore', 4, 4, 'Restore written — reloading game', 'success');
     location.reload();
   } catch(err) {
+    saveSuspended = false;
     votfProgress('restore', 0, 1, 'Restore interrupted: ' + err.message, 'error');
     votfSceneStatus('Restore interrupted: ' + err.message + '. Safety checkpoint remains available.');
   }
@@ -3558,17 +3559,37 @@ function addLog(entry) {
   save();
 }
 
-let saveTimer = 0;
-function save() {
-  if (!isHost) return;
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
+let saveTimer = 0, savePending = false, saveSuspended = false;
+// Persist the latest host snapshot on normal debounce *or* before leaving.
+// A blocked write stays pending, so an explicit retry can save the same state.
+function flushSave() {
+  if (!isHost || !savePending || saveSuspended) return true;
+  clearTimeout(saveTimer); saveTimer = 0;
+  let ok = false;
+  try {
     votfCaptureLoadedScenes();
     const s = { ...state, players: {}, maps: {} };
     for (const [k, p] of Object.entries(state.players)) s.players[k] = { ...p, online: false };
-    store.set('tabletop.host', { code: roomCode, state: s });
-  }, 400);
+    ok = store.set('tabletop.host', { code: roomCode, state: s });
+  } catch { /* keep the in-memory game and permit retry */ }
+  const notice = $('saveIssue');
+  if (notice) {
+    notice.hidden = ok;
+    notice.textContent = ok ? '' : 'Game not saved on this device. Keep this tab open and retry.';
+  }
+  const retry = $('saveRetry');
+  if (retry) retry.hidden = ok;
+  savePending = !ok;
+  return ok;
 }
+function save() {
+  if (!isHost || saveSuspended) return;
+  savePending = true;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(flushSave, 400);
+}
+addEventListener('pagehide', flushSave);
+document.addEventListener('visibilitychange', () => { if (document.hidden) flushSave(); });
 
 // =====================================================================
 // Board maths (positions are board units: one square = 1)
@@ -7003,7 +7024,9 @@ function updateFoldNotes() {
 function wirePanel() {
   wireFolds();
   $('verLabel').textContent = 'v' + VERSION;
+  $('saveRetry').onclick = () => flushSave();
   $('updateReload').onclick = () => {             // a plain reload could get the old page from a cache again
+    if (!flushSave()) { status('Save failed. Retry before reloading.'); return; }
     const u = new URL(location.href); u.searchParams.set('fresh', latestV || Date.now()); location.replace(u.href);
   };
   checkVersion(); setInterval(checkVersion, 120000);

@@ -814,6 +814,16 @@
   #r20Dock .r20-tips-body li { margin:8px 0; }
   #r20Dock .r20-tips-body code { display:block; padding:2px 0; color:#e7aaff; white-space:normal; overflow-wrap:anywhere; }
 
+  /* Settings is a short header above the native controls, not a full-height
+     chat pane. Leaving the dock at 100% pushed all actual controls below view. */
+  body.r20DockSettings #r20Dock{height:auto;min-height:0;flex:0 0 auto}
+  body.r20DockSettings #r20Dock .r20-panes,body.r20DockSettings #r20Dock #r20Settings{flex:0 0 auto}
+  #saveWarning{position:absolute;z-index:9;top:8px;left:50%;transform:translateX(-50%);max-width:calc(100% - 24px);width:max-content;pointer-events:none}
+  #saveWarning:has(#saveIssue:not([hidden])){background:#381d24;color:#ffe2e5;border:1px solid #e67c8d;border-radius:8px;padding:7px 10px;pointer-events:auto}
+  #saveWarning #saveIssue{font-size:13px;font-weight:650;margin-right:7px}
+  #saveWarning button{min-height:32px}
+  #saveWarning [hidden]{display:none!important}
+  @media(min-width:701px){#saveWarning{left:calc((100% - var(--sideW,370px))/2);max-width:calc(100% - var(--sideW,370px) - 24px)}}
 </style>
 </head>
 <body>
@@ -850,6 +860,7 @@
   </div>
 
   <div id="status"></div>
+  <div id="saveWarning" class="gm-only"><span id="saveIssue" role="alert" hidden></span><button type="button" id="saveRetry" hidden>Retry save</button></div>
 <div id="hud"><img id="hudPic" alt=""><div class="hb"><div class="hn"><span id="hudName"></span><small id="hudHp"></small></div><div class="hpb"><i id="hudBar"></i></div><div class="ht" id="hudTurn"></div><div id="hudAct"></div><div id="hudSt"></div></div></div>
 <div id="teamTiles"></div>
 <canvas id="dsMap" aria-label="Dungeon map"></canvas>
@@ -1252,7 +1263,7 @@
     "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
 } }
 </script>
-<script type="module" src="tabletop.js?v=125"></script>
+<script type="module" src="tabletop.js?v=126"></script>
 <script defer src="campaigns/voice-of-the-forest/library.js?v=2"></script>
 <script defer src="peeko-chat.js?v=1"></script>
 <script defer src="gm-layer-toolbar.js?v=5"></script>
